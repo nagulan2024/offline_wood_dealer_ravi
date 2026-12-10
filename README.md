@@ -29,6 +29,10 @@ Every list has date-range and name search filters, and every list and report exp
 
 Once GitHub Pages is turned on (repository Settings → Pages → Source: **GitHub Actions**) and this branch is merged, every push to `main` builds the app and publishes it at **https://nagulan2024.github.io/offline_wood_dealer_ravi/**. Open that link once on each phone or computer and install it. From then on it works offline. Business data never leaves the device: the site only serves the app itself.
 
+## Double-click version (no install)
+
+`npm run build:single` makes `dist-single/index.html`, one self-contained file. Copy the `dist-single` folder to any laptop and open `index.html` in Chrome or Edge: it works offline with no server and no install. Keep using the same browser on that laptop, because data is saved inside that browser.
+
 ## Run it locally
 
 ```bash

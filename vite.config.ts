@@ -2,14 +2,16 @@ import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { defineConfig } from 'vite'
 import { VitePWA } from 'vite-plugin-pwa'
+import { viteSingleFile } from 'vite-plugin-singlefile'
 
 // Relative base so the built app works from any folder or sub-path.
-export default defineConfig({
+// `vite build --mode single` makes one self-contained HTML file that opens by double-click (no server, no install).
+export default defineConfig(({ mode }) => ({
   base: './',
   plugins: [
     react(),
     tailwindcss(),
-    VitePWA({
+    mode === 'single' ? viteSingleFile() : VitePWA({
       registerType: 'autoUpdate',
       includeAssets: ['favicon.svg', 'apple-touch-icon.png'],
       manifest: {
@@ -34,5 +36,5 @@ export default defineConfig({
       },
     }),
   ],
-  build: { chunkSizeWarningLimit: 1500 },
-})
+  build: mode === 'single' ? { outDir: 'dist-single', chunkSizeWarningLimit: 5000 } : { chunkSizeWarningLimit: 1500 },
+}))
