@@ -1,0 +1,51 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --color-brand-50: #f0fdf4;
+  --color-brand-100: #dcfce7;
+  --color-brand-200: #bbf7d0;
+  --color-brand-500: #22c55e;
+  --color-brand-600: #16a34a;
+  --color-brand-700: #15803d;
+  --color-brand-800: #166534;
+  --color-brand-900: #14532d;
+  --color-brand-950: #052e16;
+}
+
+@layer base {
+  html { -webkit-tap-highlight-color: transparent; }
+  body { @apply bg-slate-50 text-slate-800 antialiased; }
+  input, select, textarea, button { font: inherit; }
+  input[type=number]::-webkit-inner-spin-button { opacity: .4; }
+}
+
+@layer components {
+  .card { @apply bg-white rounded-2xl border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,.04)]; }
+  .btn { @apply inline-flex items-center justify-center gap-2 rounded-xl px-4 h-10 text-sm font-semibold transition active:scale-[.98] disabled:opacity-50 disabled:pointer-events-none whitespace-nowrap cursor-pointer; }
+  .btn-primary { @apply inline-flex items-center justify-center gap-2 rounded-xl px-4 h-10 text-sm font-semibold transition active:scale-[.98] disabled:opacity-50 disabled:pointer-events-none whitespace-nowrap cursor-pointer bg-brand-800 text-white hover:bg-brand-900 shadow-sm; }
+  .btn-secondary { @apply inline-flex items-center justify-center gap-2 rounded-xl px-4 h-10 text-sm font-semibold transition active:scale-[.98] disabled:opacity-50 disabled:pointer-events-none whitespace-nowrap cursor-pointer bg-white text-slate-700 border border-slate-200 hover:bg-slate-50; }
+  .btn-ghost { @apply inline-flex items-center justify-center gap-2 rounded-xl px-4 h-10 text-sm font-semibold transition active:scale-[.98] disabled:opacity-50 disabled:pointer-events-none whitespace-nowrap cursor-pointer text-slate-600 hover:bg-slate-100 px-3; }
+  .btn-danger { @apply inline-flex items-center justify-center gap-2 rounded-xl px-4 h-10 text-sm font-semibold transition active:scale-[.98] disabled:opacity-50 disabled:pointer-events-none whitespace-nowrap cursor-pointer bg-red-600 text-white hover:bg-red-700; }
+  .btn-sm { @apply h-8 px-3 text-xs rounded-lg; }
+  .icon-btn { @apply inline-flex items-center justify-center size-9 rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-800 transition cursor-pointer; }
+  .label { @apply block text-xs font-semibold text-slate-600 mb-1.5; }
+  .input { @apply w-full h-11 rounded-xl border border-slate-300 bg-white px-3 text-[15px] text-slate-900 placeholder:text-slate-400 outline-none transition focus:border-brand-700 focus:ring-4 focus:ring-brand-700/10 disabled:bg-slate-100 disabled:text-slate-500; }
+  textarea.input { @apply h-auto py-2.5; }
+  .badge { @apply inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold; }
+  .th { @apply px-4 py-3 text-left text-[11px] font-semibold uppercase tracking-wider text-slate-500 bg-slate-50 whitespace-nowrap; }
+  .td { @apply px-4 py-3 text-sm text-slate-700 whitespace-nowrap; }
+  .num { @apply text-right tabular-nums; }
+}
+
+.safe-bottom { padding-bottom: env(safe-area-inset-bottom); }
+
+@media print {
+  body { background: white; }
+  .no-print { display: none !important; }
+  .print-only { display: block !important; }
+  .card { box-shadow: none; border-color: #ddd; }
+  main { padding: 0 !important; margin: 0 !important; }
+  @page { margin: 12mm; }
+}
+.print-only { display: none; }
