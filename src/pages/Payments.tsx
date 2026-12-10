@@ -1,6 +1,8 @@
 import { useMemo, useState, type FormEvent } from 'react'
 import { HandCoins, Pencil, Plus, Trash2, Truck, Users, Receipt } from 'lucide-react'
-import { db, type Expense, type ExpenseCategory, type PayMode } from '../lib/db'
+import type { Expense, ExpenseCategory, PayMode } from '../lib/db'
+import { api } from '../lib/api'
+import { mutate } from '../lib/store'
 import { matches, sum, useAllData } from '../lib/data'
 import { CATEGORY_LABELS, fmtDate, inRange, MODE_LABELS, money, rangeLabel, round2, today } from '../lib/format'
 import { useAuth } from '../lib/auth'
@@ -28,8 +30,12 @@ export function PaymentsPage() {
 
   const remove = async (e: Expense) => {
     if (await confirm({ title: 'Delete payment?', message: `${CATEGORY_LABELS[e.category]} of ${money(e.amount)} to ${e.paidTo} will be deleted.`, confirmText: 'Delete', danger: true })) {
-      await db.expenses.delete(e.id!)
-      toast('Payment deleted')
+      try {
+        await mutate(() => api(`/expenses/${e.id}`, { method: 'DELETE' }))
+        toast('Payment deleted')
+      } catch (err) {
+        toast((err as Error).message, 'error')
+      }
     }
   }
 
@@ -123,7 +129,6 @@ export function PaymentsPage() {
 
 function ExpenseForm({ expense, onClose, defaultCategory }: { expense: Expense | null; onClose: () => void; defaultCategory: ExpenseCategory }) {
   const data = useAllData()
-  const { user } = useAuth()
   const { toast } = useUi()
   const [f, setF] = useState({
     date: expense?.date || today(),
@@ -143,14 +148,13 @@ function ExpenseForm({ expense, onClose, defaultCategory }: { expense: Expense |
     if (!f.paidTo.trim()) return setErr('Enter who was paid')
     if (amount <= 0) return setErr('Amount must be more than 0')
     const row = { date: f.date, category: f.category, paidTo: f.paidTo.trim(), amount, mode: f.mode, vehicleNo: f.vehicleNo.trim().toUpperCase(), notes: f.notes.trim() }
-    if (expense?.id) {
-      await db.expenses.update(expense.id, row)
-      toast('Payment updated')
-    } else {
-      await db.expenses.add({ ...row, createdAt: Date.now(), createdBy: user?.username || '' })
-      toast('Payment saved')
+    try {
+      await mutate(() => (expense?.id ? api(`/expenses/${expense.id}`, { method: 'PUT', body: row }) : api('/expenses', { body: row })))
+      toast(expense?.id ? 'Payment updated' : 'Payment saved')
+      onClose()
+    } catch (err) {
+      setErr((err as Error).message)
     }
-    onClose()
   }
   return (
     <Modal

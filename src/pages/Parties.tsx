@@ -1,6 +1,8 @@
 import { useMemo, useState, type FormEvent } from 'react'
 import { Building2, Pencil, Phone, Plus, Trash2, Users } from 'lucide-react'
-import { db, type Party, type PartyType } from '../lib/db'
+import type { Party, PartyType } from '../lib/db'
+import { api } from '../lib/api'
+import { mutate } from '../lib/store'
 import { matches, outstanding, useAllData, sum, type PartyOutstanding } from '../lib/data'
 import { fmtDate, money } from '../lib/format'
 import { useAuth } from '../lib/auth'
@@ -19,27 +21,15 @@ export function PartyForm({ type, party, open, onClose, onSaved }: { type: Party
     e.preventDefault()
     const name = f.name.trim()
     if (!name) return setErr('Name is required')
-    const dup = await db.parties.where('[type+name]').equals([type, name]).first()
-    if (dup && dup.id !== party?.id) return setErr(`A ${label.toLowerCase()} named "${name}" already exists`)
     const data = { type, name, phone: f.phone.trim(), address: f.address.trim(), openingBalance: Number(f.openingBalance) || 0, notes: f.notes.trim() }
-    let saved: Party
-    if (party?.id) {
-      await db.transaction('rw', db.parties, db.purchases, db.sales, async () => {
-        await db.parties.update(party.id!, data)
-        if (party.name !== name) {
-          const t = type === 'supplier' ? db.purchases : db.sales
-          await t.where('partyId').equals(party.id!).modify({ partyName: name })
-        }
-      })
-      saved = { ...party, ...data }
-      toast(`${label} updated`)
-    } else {
-      const id = await db.parties.add({ ...data, createdAt: Date.now() })
-      saved = { ...data, id, createdAt: Date.now() }
-      toast(`${label} added`)
+    try {
+      const saved = await mutate(() => (party?.id ? api<Party>(`/parties/${party.id}`, { method: 'PUT', body: data }) : api<Party>('/parties', { body: data })))
+      toast(party?.id ? `${label} updated` : `${label} added`)
+      onSaved?.(saved)
+      onClose()
+    } catch (e) {
+      setErr((e as Error).message)
     }
-    onSaved?.(saved)
-    onClose()
   }
   return (
     <Modal
@@ -91,11 +81,15 @@ export function PartiesPage({ type }: { type: PartyType }) {
   const totalDue = sum(rows, (r) => r.balance)
 
   const remove = async (p: Party) => {
-    const used = await (type === 'supplier' ? db.purchases : db.sales).where('partyId').equals(p.id!).count()
+    const used = rows.find((r) => r.party.id === p.id)?.count || 0
     if (used) return toast(`Cannot delete: ${p.name} has ${used} ${type === 'supplier' ? 'purchase' : 'sale'} entries`, 'error')
     if (await confirm({ title: `Delete ${label.toLowerCase()}?`, message: `${p.name} will be removed permanently.`, confirmText: 'Delete', danger: true })) {
-      await db.parties.delete(p.id!)
-      toast(`${label} deleted`)
+      try {
+        await mutate(() => api(`/parties/${p.id}`, { method: 'DELETE' }))
+        toast(`${label} deleted`)
+      } catch (e) {
+        toast((e as Error).message, 'error')
+      }
     }
   }
 

@@ -9,7 +9,6 @@ lerna-debug.log*
 
 node_modules
 dist
-dist-single
 dist-ssr
 *.local
 
@@ -23,3 +22,6 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# SQLite database (business data, never commit)
+data/

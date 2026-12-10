@@ -13,11 +13,24 @@ import { ReportsPage } from './pages/Reports'
 import { SettingsPage } from './pages/Settings'
 
 function Gate({ children }: { children: ReactNode }) {
-  const { user, loading, needsSetup } = useAuth()
+  const { user, loading, needsSetup, serverDown, retry } = useAuth()
   if (loading)
     return (
       <div className="min-h-dvh grid place-items-center">
         <div className="size-10 rounded-full border-4 border-brand-200 border-t-brand-800 animate-spin" />
+      </div>
+    )
+  if (serverDown)
+    return (
+      <div className="min-h-dvh grid place-items-center p-6 text-center">
+        <div className="max-w-sm">
+          <img src="./favicon.svg" className="size-14 rounded-2xl mx-auto mb-4" alt="" />
+          <h1 className="text-xl font-bold text-slate-900">Cannot reach the server</h1>
+          <p className="text-sm text-slate-500 mt-2">Start Wood Dealer Manager on the main computer (double-click the start file) and keep its window open. On a phone, use the same Wi-Fi as that computer.</p>
+          <button className="btn-primary mt-5" onClick={retry}>
+            Try again
+          </button>
+        </div>
       </div>
     )
   if (needsSetup) return <SetupPage />

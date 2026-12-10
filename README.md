@@ -1,51 +1,65 @@
 # Wood Dealer Manager
 
-Offline accounts software for a wood (timber) dealer: purchases, sales, income, lorry and labour payments, outstanding dues, profit and loss, with password login for owner and staff.
+Accounts software for a wood (timber) dealer: purchases, sales, income, lorry and labour payments, outstanding dues, profit and loss, with password login for owner and staff.
 
-It is an installable web app (PWA). After the first open it works with no internet, and all data is stored on the device in the browser's local database (IndexedDB). It runs on Android, iPhone/iPad, Windows, Mac and Linux, in Chrome, Edge or Safari.
+| Part | Technology |
+| --- | --- |
+| Front end | React 19, TypeScript, Tailwind CSS, Vite |
+| Back end | Node.js (22.13 or newer) with Express 5 |
+| Database | SQLite, one file at `data/wood-dealer.db` (Node's built-in `node:sqlite`, nothing native to install) |
+
+It runs on the dealer's own computer and needs no internet. Phones and other computers on the same Wi-Fi can use it from the browser.
+
+## Start it (Windows, Mac, Linux)
+
+1. Install **Node.js LTS** from https://nodejs.org (one time).
+2. Double-click **`start.bat`** on Windows, or **`start.command`** on Mac (on Linux run `./start.command`).
+   The first start installs and builds the app (needs internet once). After that it opens in the browser at http://localhost:3000.
+3. Keep that window open while using the app. Close it to stop.
+
+On a phone, open the address shown in that window or in **Settings → Open on phones** (for example `http://192.168.1.5:3000`). The phone must be on the same Wi-Fi.
 
 ## Modules
 
 | Module | What it does |
 | --- | --- |
-| Login | First-run setup creates the owner. Passwords are hashed (PBKDF2). Auto sign-out after 30 minutes idle unless "keep me signed in" is ticked. |
-| Dashboard | Today and this month: sales, purchases, expenses, profit; 6-month chart; customer and supplier dues; recent activity; quick add buttons. |
+| Login | First-run setup creates the owner. Passwords are hashed (PBKDF2) on the server. Sessions expire after 30 minutes idle unless "keep me signed in" is ticked. |
+| Dashboard | Today and this month: sales, purchases, expenses, profit; 6-month chart; customer and supplier dues; recent activity; quick add. |
 | Purchases | Date, supplier, wood/item, vehicle, quantity in ton or kg, rate, **total = qty × rate**, amount paid, **balance = total − paid**, cash/bank/UPI. Pay later against a bill. Bill PDF. |
 | Sales | Same as purchases for customers, with "Receive" for later payments and a printable sales bill. |
 | Income | Sales income pulled automatically from sales, daily and monthly, with chart. |
 | Outgoing payments | Lorry charges, labour charges and other expenses: date, paid to, amount, cash/bank/UPI, vehicle, note. |
-| Suppliers / Customers | Master lists with phone, address, opening balance, ledger and live outstanding. New names typed in a purchase or sale are added automatically. |
-| Reports | Daily accounts, monthly accounts, customer outstanding, supplier outstanding, profit and loss (sales − purchases − lorry − labour − other). |
-| Settings | Business details (shown on bills and reports), change password, users and roles, backup and restore, install guide, sample data. |
+| Suppliers / Customers | Master lists with phone, address, opening balance, ledger and live outstanding. |
+| Reports | Daily accounts, monthly accounts, customer outstanding, supplier outstanding, profit and loss. |
+| Settings | Business details, change password, users and roles, backup and restore, phone access, sample data. |
 
-Every list has date-range and name search filters, and every list and report exports to **PDF**, **Excel (.xlsx)** and **Print**.
+Every list has date-range and name search filters, and exports to **PDF**, **Excel (.xlsx)** and **Print**.
 
-### Roles
+### Roles (enforced by the server)
 
 * **Owner**: everything.
-* **Staff**: add and edit entries and see lists and reports. Cannot delete entries, see profit or the profit and loss report, manage users, change business details, or back up and restore.
+* **Staff**: add and edit entries, see lists and reports. Cannot delete entries, see profit or the P&L report, manage users, change business details, or back up and restore.
 
-## Open it
+## Data and backup
 
-Once GitHub Pages is turned on (repository Settings → Pages → Source: **GitHub Actions**) and this branch is merged, every push to `main` builds the app and publishes it at **https://nagulan2024.github.io/offline_wood_dealer_ravi/**. Open that link once on each phone or computer and install it. From then on it works offline. Business data never leaves the device: the site only serves the app itself.
+All data is in `data/wood-dealer.db`. Use **Settings → Download backup** regularly (a JSON file) and keep it somewhere safe; **Restore from file** loads it into any installation. You can also copy the `data` folder while the app is closed.
 
-## Double-click version (no install)
-
-`npm run build:single` makes `dist-single/index.html`, one self-contained file. Copy the `dist-single` folder to any laptop and open `index.html` in Chrome or Edge: it works offline with no server and no install. Keep using the same browser on that laptop, because data is saved inside that browser.
-
-## Run it locally
+## For developers
 
 ```bash
 npm install
-npm run dev        # development at http://localhost:5173
-npm run build      # production build in dist/
-npm run preview    # serve the build at http://localhost:4173
+npm run server     # API + built app on http://localhost:3000 (run npm run build first)
+npm run dev        # Vite dev server on http://localhost:5173, forwards /api to :3000
+npm test           # API tests (node:test, in-memory SQLite)
+npm run build      # build the front end into dist/
 ```
 
-The `dist/` folder is a static site. Host it once on any HTTPS static host (Netlify, Vercel, Cloudflare Pages, GitHub Pages) or serve it on the local network, open it on each device, and choose **Install app** (Chrome/Edge address bar, Android menu, or Safari Share → Add to Home Screen). After that it opens and works offline.
+| Path | What |
+| --- | --- |
+| `server/db.js` | SQLite schema and helpers |
+| `server/auth.js` | Password hashing, sessions, role checks |
+| `server/app.js` | REST API (`/api/...`) |
+| `server/index.js` | Starts the server, serves `dist/`, prints phone addresses |
+| `src/` | React front end; `src/lib/api.ts` and `src/lib/store.ts` talk to the server |
 
-> Data lives on each device separately. Use **Settings → Backup & restore** regularly and keep the backup file somewhere safe. A backup file can also move all data to a new phone or computer.
-
-## Tech
-
-React 19, TypeScript, Vite, Tailwind CSS 4, Dexie (IndexedDB), vite-plugin-pwa (Workbox), jsPDF + autotable, ExcelJS, lucide icons. Routing uses a hash router so the build works from any folder.
+Settings: `PORT` (default 3000) and `DB_FILE` (default `data/wood-dealer.db`) environment variables.

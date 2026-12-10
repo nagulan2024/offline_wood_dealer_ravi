@@ -1,5 +1,5 @@
 import { amount, fmtDate } from './format'
-import { getSetting, type BusinessProfile } from './db'
+import { getBusiness } from './store'
 
 export interface ExportColumn<T> {
   header: string
@@ -27,7 +27,7 @@ function cellText<T>(c: ExportColumn<T>, v: string | number) {
 }
 
 async function business() {
-  return getSetting<BusinessProfile>('business', { name: 'Wood Dealer' })
+  return getBusiness()
 }
 
 export async function exportPDF<T>(spec: ExportSpec<T>) {
