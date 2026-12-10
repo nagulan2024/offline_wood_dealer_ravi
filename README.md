@@ -25,7 +25,11 @@ Every list has date-range and name search filters, and every list and report exp
 * **Owner**: everything.
 * **Staff**: add and edit entries and see lists and reports. Cannot delete entries, see profit or the profit and loss report, manage users, change business details, or back up and restore.
 
-## Run it
+## Open it
+
+Once GitHub Pages is turned on (repository Settings → Pages → Source: **GitHub Actions**) and this branch is merged, every push to `main` builds the app and publishes it at **https://nagulan2024.github.io/offline_wood_dealer_ravi/**. Open that link once on each phone or computer and install it. From then on it works offline. Business data never leaves the device: the site only serves the app itself.
+
+## Run it locally
 
 ```bash
 npm install
