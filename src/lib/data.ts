@@ -1,27 +1,12 @@
-import { useLiveQuery } from 'dexie-react-hooks'
-import { db, type Expense, type Party, type PartyType, type Trade } from './db'
+import type { Party, PartyType } from './db'
 import { inRange, monthKey, round2, toTons } from './format'
+import { useStore, type AllData } from './store'
 
-export interface AllData {
-  parties: Party[]
-  purchases: Trade[]
-  sales: Trade[]
-  expenses: Expense[]
-}
+export type { AllData }
 
-const byDateDesc = <T extends { date: string; createdAt: number }>(a: T, b: T) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt
-
-/** Live snapshot of all business data. Small dealers have thousands of rows at most, so in-memory is fine. */
+/** All business data from the server (already sorted newest first). Updates after every change. */
 export function useAllData(): AllData | undefined {
-  return useLiveQuery(async () => {
-    const [parties, purchases, sales, expenses] = await Promise.all([db.parties.toArray(), db.purchases.toArray(), db.sales.toArray(), db.expenses.toArray()])
-    return {
-      parties: parties.sort((a, b) => a.name.localeCompare(b.name)),
-      purchases: purchases.sort(byDateDesc),
-      sales: sales.sort(byDateDesc),
-      expenses: expenses.sort(byDateDesc),
-    }
-  }, [])
+  return useStore().data
 }
 
 export const sum = <T,>(rows: T[], f: (r: T) => number) => round2(rows.reduce((a, r) => a + (Number(f(r)) || 0), 0))

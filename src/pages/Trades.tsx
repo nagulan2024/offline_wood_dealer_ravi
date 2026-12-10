@@ -1,6 +1,8 @@
 import { useMemo, useState, type FormEvent } from 'react'
 import { CircleDollarSign, FileDown, Pencil, Plus, ShoppingCart, Trash2, Truck, Wallet } from 'lucide-react'
-import { db, nextBillNo, type PayMode, type Trade, type Unit } from '../lib/db'
+import type { PayMode, Trade, Unit } from '../lib/db'
+import { api } from '../lib/api'
+import { mutate } from '../lib/store'
 import { matches, sum, useAllData } from '../lib/data'
 import { fmtDate, MODE_LABELS, money, qty, rangeLabel, round2, toTons, today } from '../lib/format'
 import { useAuth } from '../lib/auth'
@@ -44,8 +46,12 @@ export function TradesPage({ kind }: { kind: Kind }) {
 
   const remove = async (t: Trade) => {
     if (await confirm({ title: `Delete ${T.one}?`, message: `${t.billNo} for ${t.partyName} (${money(t.total)}) will be deleted permanently.`, confirmText: 'Delete', danger: true })) {
-      await db[kind].delete(t.id!)
-      toast(`${T.title.slice(0, -1)} deleted`)
+      try {
+        await mutate(() => api(`/trades/${kind}/${t.id}`, { method: 'DELETE' }))
+        toast(`${T.title.slice(0, -1)} deleted`)
+      } catch (e) {
+        toast((e as Error).message, 'error')
+      }
     }
   }
 
@@ -167,7 +173,6 @@ export function TradesPage({ kind }: { kind: Kind }) {
 export function TradeForm({ kind, trade, onClose }: { kind: Kind; trade: Trade | null; onClose: () => void }) {
   const T = TEXT[kind]
   const data = useAllData()
-  const { user } = useAuth()
   const { toast } = useUi()
   const [f, setF] = useState({
     date: trade?.date || today(),
@@ -202,40 +207,13 @@ export function TradeForm({ kind, trade, onClose }: { kind: Kind; trade: Trade |
     if (paid > total + 0.004) return setErr(`${T.paid} cannot be more than the total (${money(total)})`)
     setBusy(true)
     try {
-      let party = parties.find((p) => p.name.toLowerCase() === name.toLowerCase())
-      if (!party) {
-        const id = await db.parties.add({ type: T.partyType, name, openingBalance: 0, createdAt: Date.now() })
-        party = { id, type: T.partyType, name, openingBalance: 0, createdAt: Date.now() }
-      }
-      const base = {
-        date: f.date,
-        partyId: party.id!,
-        partyName: party.name,
-        item: f.item.trim(),
-        vehicleNo: f.vehicleNo.trim().toUpperCase(),
-        quantity: Number(f.quantity),
-        unit: f.unit,
-        rate: Number(f.rate),
-        total,
-        paid,
-        balance,
-        mode: f.mode,
-        notes: f.notes.trim(),
-      }
-      if (trade?.id) {
-        const history = [...(trade.payments || [])]
-        const diff = round2(paid - sum(history, (p) => p.amount))
-        if (Math.abs(diff) > 0.004) history.push({ date: today(), amount: diff, mode: f.mode, note: 'Adjusted on edit' })
-        await db[kind].update(trade.id, { ...base, payments: history, updatedAt: Date.now() })
-        toast(`${trade.billNo} updated`)
-      } else {
-        const billNo = await nextBillNo(kind)
-        await db[kind].add({ ...base, billNo, payments: paid > 0 ? [{ date: f.date, amount: paid, mode: f.mode }] : [], createdAt: Date.now(), createdBy: user?.username || '' })
-        toast(`${T.title.slice(0, -1)} ${billNo} saved`)
-      }
+      // The server works out total and balance again, assigns the bill number and adds a new party if needed.
+      const body = { date: f.date, partyName: name, item: f.item.trim(), vehicleNo: f.vehicleNo.trim(), quantity: Number(f.quantity), unit: f.unit, rate: Number(f.rate), paid, mode: f.mode, notes: f.notes.trim() }
+      const saved = await mutate(() => (trade?.id ? api<Trade>(`/trades/${kind}/${trade.id}`, { method: 'PUT', body }) : api<Trade>(`/trades/${kind}`, { body })))
+      toast(trade?.id ? `${saved.billNo} updated` : `${T.title.slice(0, -1)} ${saved.billNo} saved`)
       onClose()
     } catch (e2) {
-      setErr(String(e2))
+      setErr((e2 as Error).message)
       setBusy(false)
     }
   }
@@ -349,15 +327,13 @@ function PaymentForm({ kind, trade, onClose }: { kind: Kind; trade: Trade; onClo
     const amt = round2(Number(f.amount) || 0)
     if (amt <= 0) return setErr('Enter an amount more than 0')
     if (amt > trade.balance + 0.004) return setErr(`Amount cannot be more than the balance (${money(trade.balance)})`)
-    const paid = round2(trade.paid + amt)
-    await db[kind].update(trade.id!, {
-      paid,
-      balance: round2(trade.total - paid),
-      payments: [...(trade.payments || []), { date: f.date, amount: amt, mode: f.mode, note: f.note.trim() }],
-      updatedAt: Date.now(),
-    })
-    toast(`${money(amt)} ${kind === 'sales' ? 'received from' : 'paid to'} ${trade.partyName}`)
-    onClose()
+    try {
+      await mutate(() => api(`/trades/${kind}/${trade.id}/payments`, { body: { date: f.date, amount: amt, mode: f.mode, note: f.note.trim() } }))
+      toast(`${money(amt)} ${kind === 'sales' ? 'received from' : 'paid to'} ${trade.partyName}`)
+      onClose()
+    } catch (e2) {
+      setErr((e2 as Error).message)
+    }
   }
   return (
     <Modal

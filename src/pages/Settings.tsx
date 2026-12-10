@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { useLiveQuery } from 'dexie-react-hooks'
-import { Building2, DatabaseBackup, Download, KeyRound, MonitorSmartphone, Plus, ShieldCheck, Trash2, Upload, UserCog, Sparkles } from 'lucide-react'
-import { db, getSetting, setSetting, type BusinessProfile, type Role, type User } from '../lib/db'
-import { checkPassword, createUser, setPassword, useAuth } from '../lib/auth'
-import { makeBackup, restoreBackup, wipeBusinessData } from '../lib/backup'
-import { loadSampleData } from '../lib/sample'
+import { Building2, DatabaseBackup, Download, KeyRound, MonitorSmartphone, Plus, Trash2, Upload, UserCog, Sparkles } from 'lucide-react'
+import type { BusinessProfile, Role, User } from '../lib/db'
+import { useAuth } from '../lib/auth'
+import { api, getToken } from '../lib/api'
+import { mutate, refresh, setBusiness, useBusiness, useStore } from '../lib/store'
+import { downloadBlob } from '../lib/export'
 import { Badge, Field, Modal, PageHeader, useUi } from '../components/ui'
 import { SectionCard } from '../components/Layout'
 
@@ -38,7 +38,7 @@ function CardHead({ icon, title, text }: { icon: React.ReactNode; title: string;
 
 function BusinessCard() {
   const { toast } = useUi()
-  const biz = useLiveQuery(() => getSetting<BusinessProfile>('business', { name: '' }), [])
+  const biz = useBusiness()
   const [f, setF] = useState<BusinessProfile | null>(null)
   useEffect(() => {
     if (biz && !f) setF(biz)
@@ -48,8 +48,12 @@ function BusinessCard() {
   const save = async (e: FormEvent) => {
     e.preventDefault()
     if (!f.name.trim()) return toast('Business name is required', 'error')
-    await setSetting('business', { ...f, name: f.name.trim() })
-    toast('Business details saved')
+    try {
+      setBusiness(await api<BusinessProfile>('/settings/business', { method: 'PUT', body: f }))
+      toast('Business details saved')
+    } catch (err) {
+      toast((err as Error).message, 'error')
+    }
   }
   return (
     <SectionCard>
@@ -86,12 +90,15 @@ function PasswordCard() {
   const save = async (e: FormEvent) => {
     e.preventDefault()
     setErr('')
-    if (!(await checkPassword(user!.id!, f.current))) return setErr('Current password is wrong')
     if (f.next.length < 6) return setErr('New password must be at least 6 characters')
     if (f.next !== f.confirm) return setErr('New passwords do not match')
-    await setPassword(user!.id!, f.next)
-    setF({ current: '', next: '', confirm: '' })
-    toast('Password changed')
+    try {
+      await api('/me/password', { body: { current: f.current, next: f.next } })
+      setF({ current: '', next: '', confirm: '' })
+      toast('Password changed')
+    } catch (err) {
+      setErr((err as Error).message)
+    }
   }
   return (
     <SectionCard>
@@ -118,21 +125,35 @@ function PasswordCard() {
 function UsersCard() {
   const { user } = useAuth()
   const { toast, confirm } = useUi()
-  const users = useLiveQuery(() => db.users.toArray(), [])
+  const [users, setUsers] = useState<User[]>()
+  const load = () => api<User[]>('/users').then(setUsers).catch(() => {})
+  useEffect(() => {
+    load()
+  }, [])
   const [adding, setAdding] = useState(false)
   const [resetting, setResetting] = useState<User | null>(null)
   const owners = users?.filter((u) => u.role === 'owner' && u.active).length || 0
   const toggle = async (u: User) => {
     if (u.role === 'owner' && u.active && owners <= 1) return toast('At least one active owner is required', 'error')
-    await db.users.update(u.id!, { active: !u.active })
-    toast(u.active ? `${u.fullName} disabled` : `${u.fullName} enabled`)
+    try {
+      await api(`/users/${u.id}`, { method: 'PUT', body: { active: !u.active } })
+      toast(u.active ? `${u.fullName} disabled` : `${u.fullName} enabled`)
+      load()
+    } catch (e) {
+      toast((e as Error).message, 'error')
+    }
   }
   const remove = async (u: User) => {
     if (u.id === user?.id) return toast('You cannot delete your own account', 'error')
     if (u.role === 'owner' && owners <= 1) return toast('At least one active owner is required', 'error')
     if (await confirm({ title: 'Delete user?', message: `${u.fullName} (${u.username}) will no longer be able to sign in.`, confirmText: 'Delete', danger: true })) {
-      await db.users.delete(u.id!)
-      toast('User deleted')
+      try {
+        await api(`/users/${u.id}`, { method: 'DELETE' })
+        toast('User deleted')
+        load()
+      } catch (e) {
+        toast((e as Error).message, 'error')
+      }
     }
   }
   return (
@@ -173,13 +194,13 @@ function UsersCard() {
           </li>
         ))}
       </ul>
-      {adding && <UserForm onClose={() => setAdding(false)} />}
+      {adding && <UserForm onClose={() => setAdding(false)} onSaved={load} />}
       {resetting && <ResetForm user={resetting} onClose={() => setResetting(null)} />}
     </SectionCard>
   )
 }
 
-function UserForm({ onClose }: { onClose: () => void }) {
+function UserForm({ onClose, onSaved }: { onClose: () => void; onSaved: () => void }) {
   const { toast } = useUi()
   const [f, setF] = useState({ fullName: '', username: '', password: '', role: 'staff' as Role })
   const [err, setErr] = useState('')
@@ -187,10 +208,14 @@ function UserForm({ onClose }: { onClose: () => void }) {
     e.preventDefault()
     if (!/^[a-z0-9._-]{3,}$/i.test(f.username)) return setErr('Username: at least 3 letters or numbers, no spaces')
     if (f.password.length < 6) return setErr('Password must be at least 6 characters')
-    if (await db.users.where('username').equals(f.username.toLowerCase()).count()) return setErr('That username is already taken')
-    await createUser(f)
-    toast(`${f.fullName} can now sign in`)
-    onClose()
+    try {
+      await api('/users', { body: f })
+      toast(`${f.fullName} can now sign in`)
+      onSaved()
+      onClose()
+    } catch (err) {
+      setErr((err as Error).message)
+    }
   }
   return (
     <Modal
@@ -237,9 +262,13 @@ function ResetForm({ user, onClose }: { user: User; onClose: () => void }) {
   const save = async (e: FormEvent) => {
     e.preventDefault()
     if (pw.length < 6) return toast('Password must be at least 6 characters', 'error')
-    await setPassword(user.id!, pw)
-    toast(`Password reset for ${user.fullName}`)
-    onClose()
+    try {
+      await api(`/users/${user.id}`, { method: 'PUT', body: { password: pw } })
+      toast(`Password reset for ${user.fullName}`)
+      onClose()
+    } catch (err) {
+      toast((err as Error).message, 'error')
+    }
   }
   return (
     <Modal
@@ -269,34 +298,45 @@ function ResetForm({ user, onClose }: { user: User; onClose: () => void }) {
 
 function BackupCard() {
   const { toast, confirm } = useUi()
-  const { logout, user } = useAuth()
+  const { logout } = useAuth()
   const fileRef = useRef<HTMLInputElement>(null)
-  const last = useLiveQuery(() => getSetting<number>('lastBackup', 0), [])
-  const counts = useLiveQuery(async () => ({ sales: await db.sales.count(), purchases: await db.purchases.count(), expenses: await db.expenses.count(), parties: await db.parties.count() }), [])
+  const { version } = useStore()
+  const [meta, setMeta] = useState<{ lastBackup: number; counts: Record<'sales' | 'purchases' | 'expenses' | 'parties', number> }>()
+  useEffect(() => {
+    api<typeof meta>('/meta').then(setMeta).catch(() => {})
+  }, [version])
+  const last = meta?.lastBackup
+  const counts = meta?.counts
   const [busy, setBusy] = useState(false)
   const empty = counts && counts.sales + counts.purchases + counts.expenses + counts.parties === 0
   const onRestore = async (file?: File) => {
     if (!file) return
     const ok = await confirm({
       title: 'Restore from backup?',
-      message: 'All data now on this device (entries, users and settings) will be replaced with the backup file. You will be signed out and must sign in with the users from the backup.',
+      message: 'All data in the database (entries, users and settings) will be replaced with the backup file. Everyone will be signed out and must sign in with the users from the backup.',
       confirmText: 'Replace and restore',
       danger: true,
     })
     if (fileRef.current) fileRef.current.value = ''
     if (!ok) return
     try {
-      await restoreBackup(file)
+      let data: unknown
+      try {
+        data = JSON.parse(await file.text())
+      } catch {
+        throw new Error('This file is not a valid backup.')
+      }
+      await api('/restore', { body: data })
       toast('Backup restored')
       logout()
-      location.reload()
+      setTimeout(() => location.reload(), 300)
     } catch (e) {
       toast((e as Error).message, 'error')
     }
   }
   return (
     <SectionCard>
-      <CardHead icon={<DatabaseBackup size={20} />} title="Backup & restore" text="Data is saved only on this device. Download a backup regularly and keep it safe (Google Drive, pen drive, WhatsApp to yourself)." />
+      <CardHead icon={<DatabaseBackup size={20} />} title="Backup & restore" text="All data is in the SQLite database file on the main computer. Download a backup regularly and keep it safe (Google Drive, pen drive, WhatsApp to yourself)." />
       <div className="px-4 sm:px-5 pb-5 space-y-4">
         <div className="rounded-xl bg-slate-50 p-3 text-sm text-slate-600 flex flex-wrap gap-x-6 gap-y-1">
           <span>
@@ -312,8 +352,15 @@ function BackupCard() {
           <button
             className="btn-primary"
             onClick={async () => {
-              await makeBackup()
-              toast('Backup file downloaded')
+              try {
+                const res = await fetch('./api/backup', { headers: { Authorization: `Bearer ${getToken()}` } })
+                if (!res.ok) throw new Error('Backup failed')
+                downloadBlob(await res.blob(), `wood-dealer-backup-${new Date().toISOString().slice(0, 10)}.json`)
+                toast('Backup file downloaded')
+                refresh()
+              } catch (e) {
+                toast((e as Error).message, 'error')
+              }
             }}
           >
             <Download size={16} /> Download backup
@@ -330,9 +377,13 @@ function BackupCard() {
               disabled={busy}
               onClick={async () => {
                 setBusy(true)
-                await loadSampleData(user?.username || '')
+                try {
+                  await mutate(() => api('/sample', { body: {} }))
+                  toast('Sample data loaded. Explore the dashboard and reports.')
+                } catch (e) {
+                  toast((e as Error).message, 'error')
+                }
                 setBusy(false)
-                toast('Sample data loaded. Explore the dashboard and reports.')
               }}
             >
               <Sparkles size={16} /> {busy ? 'Loading…' : 'Load sample data to try the app'}
@@ -345,12 +396,12 @@ function BackupCard() {
                 if (
                   await confirm({
                     title: 'Delete all business data?',
-                    message: 'Every purchase, sale, payment, supplier and customer will be deleted from this device. Users and business details stay. Download a backup first if you may need this data.',
+                    message: 'Every purchase, sale, payment, supplier and customer will be deleted from the database. Users and business details stay. Download a backup first if you may need this data.',
                     confirmText: 'Delete everything',
                     danger: true,
                   })
                 ) {
-                  await wipeBusinessData()
+                  await mutate(() => api('/wipe', { body: {} }))
                   toast('All business data deleted')
                 }
               }}
@@ -364,58 +415,38 @@ function BackupCard() {
   )
 }
 
-type BIPEvent = Event & { prompt: () => Promise<void> }
-let deferredPrompt: BIPEvent | null = null
-window.addEventListener('beforeinstallprompt', (e) => {
-  e.preventDefault()
-  deferredPrompt = e as BIPEvent
-})
-
 function InstallCard() {
-  const standalone = window.matchMedia('(display-mode: standalone)').matches
-  const [canInstall, setCanInstall] = useState(!!deferredPrompt)
+  const [info, setInfo] = useState<{ urls: string[]; dbFile: string }>()
   useEffect(() => {
-    const h = () => setCanInstall(true)
-    window.addEventListener('beforeinstallprompt', h)
-    return () => window.removeEventListener('beforeinstallprompt', h)
+    api<{ urls: string[]; dbFile: string }>('/server-info').then(setInfo).catch(() => {})
   }, [])
   return (
     <SectionCard>
-      <CardHead icon={<MonitorSmartphone size={20} />} title="Install as an app" text="Install once and open it like a normal app, with or without internet." />
+      <CardHead icon={<MonitorSmartphone size={20} />} title="Open on phones and other computers" text="The app runs on the main computer. Other devices on the same Wi-Fi can use it too. No internet is needed." />
       <div className="px-4 sm:px-5 pb-5 text-sm text-slate-600 space-y-3">
-        {standalone ? (
-          <div className="flex items-center gap-2 text-brand-800 font-semibold">
-            <ShieldCheck size={18} /> Installed and running as an app on this device.
+        {info?.urls.length ? (
+          <div>
+            <div className="label">Type this address in the phone's browser (Chrome or Safari)</div>
+            <div className="flex flex-wrap gap-2">
+              {info.urls.map((u) => (
+                <code key={u} className="rounded-lg bg-brand-50 text-brand-900 font-semibold px-3 py-1.5">
+                  {u}
+                </code>
+              ))}
+            </div>
           </div>
         ) : (
-          <>
-            {canInstall && (
-              <button
-                className="btn-primary"
-                onClick={async () => {
-                  await deferredPrompt?.prompt()
-                  deferredPrompt = null
-                  setCanInstall(false)
-                }}
-              >
-                <Download size={16} /> Install app
-              </button>
-            )}
-            <ul className="space-y-1.5 list-disc pl-5">
-              <li>
-                <b>Android (Chrome):</b> menu ⋮ → <i>Install app</i> / <i>Add to Home screen</i>
-              </li>
-              <li>
-                <b>iPhone / iPad (Safari):</b> Share button → <i>Add to Home Screen</i>
-              </li>
-              <li>
-                <b>Windows / Mac (Chrome or Edge):</b> install icon at the right end of the address bar
-              </li>
-              <li>
-                <b>Mac (Safari):</b> File → <i>Add to Dock</i>
-              </li>
-            </ul>
-          </>
+          <p>Connect this computer to Wi-Fi to see the address for phones.</p>
+        )}
+        <ul className="space-y-1.5 list-disc pl-5">
+          <li>Keep the Wood Dealer window open on the main computer while others use the app.</li>
+          <li>On a phone, add the page to the Home screen for one-tap access (Chrome menu ⋮ → Add to Home screen, or Safari Share → Add to Home Screen).</li>
+          <li>If the phone cannot connect, allow Node.js through the computer's firewall when Windows asks.</li>
+        </ul>
+        {info?.dbFile && (
+          <p className="text-xs text-slate-500">
+            Database file: <code className="break-all">{info.dbFile}</code>
+          </p>
         )}
       </div>
     </SectionCard>

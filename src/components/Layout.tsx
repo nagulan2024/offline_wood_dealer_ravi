@@ -1,11 +1,10 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { NavLink, Outlet, useLocation } from 'react-router-dom'
-import { useLiveQuery } from 'dexie-react-hooks'
 import {
   BarChart3, Building2, ChevronRight, HandCoins, LayoutDashboard, LogOut, Menu, Settings, ShoppingCart, Truck, Users, Wallet, X, TrendingUp, WifiOff,
 } from 'lucide-react'
 import { useAuth } from '../lib/auth'
-import { getSetting, type BusinessProfile } from '../lib/db'
+import { useBusiness } from '../lib/store'
 import { useOnline } from '../lib/hooks'
 
 interface NavItem {
@@ -94,7 +93,7 @@ export function Layout() {
   // Close the mobile menu whenever the page changes.
   useEffect(() => setDrawer(false), [loc.pathname, loc.search])
   const online = useOnline()
-  const biz = useLiveQuery(() => getSetting<BusinessProfile>('business', { name: 'Wood Dealer' }), [], { name: 'Wood Dealer' })
+  const biz = useBusiness()
   const current = NAV.find((n) => (n.to === '/' ? loc.pathname === '/' : loc.pathname.startsWith(n.to)))
   return (
     <div className="min-h-dvh lg:pl-64">

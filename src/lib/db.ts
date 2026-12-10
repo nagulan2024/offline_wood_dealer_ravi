@@ -1,4 +1,4 @@
-import Dexie, { type EntityTable } from 'dexie'
+// Shared data types. All data lives in the SQLite database on the server (see server/).
 
 export type Role = 'owner' | 'staff'
 export type Unit = 'ton' | 'kg'
@@ -11,8 +11,6 @@ export interface User {
   username: string
   fullName: string
   role: Role
-  salt: string
-  hash: string
   active: boolean
   createdAt: number
 }
@@ -71,55 +69,10 @@ export interface Expense {
   createdBy: string
 }
 
-export interface Setting {
-  key: string
-  value: unknown
-}
-
-export const db = new Dexie('wood-dealer-db') as Dexie & {
-  users: EntityTable<User, 'id'>
-  parties: EntityTable<Party, 'id'>
-  purchases: EntityTable<Trade, 'id'>
-  sales: EntityTable<Trade, 'id'>
-  expenses: EntityTable<Expense, 'id'>
-  settings: EntityTable<Setting, 'key'>
-}
-
-db.version(1).stores({
-  users: '++id, &username',
-  parties: '++id, type, name, [type+name]',
-  purchases: '++id, date, partyId, billNo',
-  sales: '++id, date, partyId, billNo',
-  expenses: '++id, date, category',
-  settings: 'key',
-})
-
-export const TABLES = ['users', 'parties', 'purchases', 'sales', 'expenses', 'settings'] as const
-
 export interface BusinessProfile {
   name: string
   owner?: string
   phone?: string
   address?: string
   gstin?: string
-}
-
-export async function getSetting<T>(key: string, fallback: T): Promise<T> {
-  const row = await db.settings.get(key)
-  return row ? (row.value as T) : fallback
-}
-
-export async function setSetting(key: string, value: unknown) {
-  await db.settings.put({ key, value })
-}
-
-/** Next bill number like S-0007 for the given table. */
-export async function nextBillNo(kind: 'purchases' | 'sales'): Promise<string> {
-  const prefix = kind === 'sales' ? 'S' : 'P'
-  const key = `counter:${kind}`
-  return db.transaction('rw', db.settings, async () => {
-    const n = ((await getSetting<number>(key, 0)) || 0) + 1
-    await setSetting(key, n)
-    return `${prefix}-${String(n).padStart(4, '0')}`
-  })
 }

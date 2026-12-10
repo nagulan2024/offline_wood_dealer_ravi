@@ -1,11 +1,11 @@
 import type { Trade } from './db'
-import { getSetting, type BusinessProfile } from './db'
+import { getBusiness } from './store'
 import { amount, fmtDate, qty } from './format'
 
 /** Single bill / voucher as a PDF, for a sale (invoice) or purchase (voucher). */
 export async function billPDF(t: Trade, kind: 'sales' | 'purchases', mode: 'download' | 'print' = 'download') {
   const [{ jsPDF }, { default: autoTable }] = await Promise.all([import('jspdf'), import('jspdf-autotable')])
-  const biz = await getSetting<BusinessProfile>('business', { name: 'Wood Dealer' })
+  const biz = getBusiness()
   const doc = new jsPDF({ unit: 'pt', format: 'a5' })
   const w = doc.internal.pageSize.getWidth()
   doc.setFillColor(20, 83, 45).rect(0, 0, w, 70, 'F')

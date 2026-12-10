@@ -1,11 +1,10 @@
 import { useState, type FormEvent, type ReactNode } from 'react'
 import { Eye, EyeOff, Lock, ShieldCheck, User, WifiOff } from 'lucide-react'
 import { useAuth } from '../lib/auth'
-import { useLiveQuery } from 'dexie-react-hooks'
-import { getSetting, type BusinessProfile } from '../lib/db'
+import { useBusiness } from '../lib/store'
 
 function AuthShell({ children, title, subtitle }: { children: ReactNode; title: string; subtitle: string }) {
-  const biz = useLiveQuery(() => getSetting<BusinessProfile | null>('business', null), [])
+  const biz = useBusiness()
   return (
     <div className="min-h-dvh grid lg:grid-cols-2">
       <div className="hidden lg:flex flex-col justify-between p-12 bg-gradient-to-br from-brand-900 via-brand-900 to-brand-950 text-white relative overflow-hidden">
@@ -22,7 +21,7 @@ function AuthShell({ children, title, subtitle }: { children: ReactNode; title: 
           <h2 className="text-4xl font-bold leading-tight">Your timber business, in one simple place.</h2>
           <p className="mt-4 text-brand-100/80 leading-relaxed">Record purchases and sales by ton or kg, track who owes you and whom you owe, and see daily and monthly profit at a glance.</p>
           <div className="mt-8 grid gap-3 text-sm">
-            <div className="flex items-center gap-3"><WifiOff size={18} className="text-amber-300" /> Works fully offline. Data stays on this device.</div>
+            <div className="flex items-center gap-3"><WifiOff size={18} className="text-amber-300" /> Works fully offline. Data is saved in a database on your computer.</div>
             <div className="flex items-center gap-3"><ShieldCheck size={18} className="text-amber-300" /> Password login for owner and staff.</div>
           </div>
         </div>
@@ -147,7 +146,7 @@ export function SetupPage() {
         <button className="btn-primary w-full h-12 text-base" disabled={busy}>
           {busy ? 'Creating…' : 'Create account and start'}
         </button>
-        <p className="text-xs text-slate-500 text-center">Remember this password. It is stored only on this device.</p>
+        <p className="text-xs text-slate-500 text-center">Remember this password. It is stored (encrypted) in the database on this computer.</p>
       </form>
     </AuthShell>
   )
