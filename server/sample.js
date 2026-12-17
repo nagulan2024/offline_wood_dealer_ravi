@@ -20,6 +20,9 @@ export function loadSampleData(db, username) {
   )
   const addPay = db.prepare('INSERT INTO trade_payments (trade_id, date, amount, mode) VALUES (?, ?, ?, ?)')
   const addExp = db.prepare('INSERT INTO expenses (date, category, paid_to, amount, mode, notes, created_at, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+  const addBank = db.prepare('INSERT INTO bank_accounts (bank, bank_name, holder, account_no, ifsc, branch, upi_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+  const sbi = Number(addBank.run('sbi', 'State Bank of India', 'Ravi Timber Traders', '30123456789', 'SBIN0000941', 'Salem Main', 'ravitimber@sbi', Date.now()).lastInsertRowid)
+  const kvb = Number(addBank.run('kvb', 'Karur Vysya Bank', 'Ravi Timber Traders', '1104135000012345', 'KVBL0001104', 'Attur', 'ravitimber@kvb', Date.now()).lastInsertRowid)
   const addCapital = db.prepare('INSERT INTO capital (date, type, amount, mode, notes, created_at, created_by) VALUES (?, ?, ?, ?, ?, ?, ?)')
   const now = new Date()
   const start = new Date(now)
@@ -61,4 +64,7 @@ export function loadSampleData(db, username) {
     if (day.getDate() === 1) addCapital.run(date, 'withdraw', 50000, 'bank', 'Owner drawings', day.getTime(), username)
     if (Math.random() < 0.08) exp('other', pick(['Diesel', 'Weighbridge', 'Tea & snacks']), Math.round(200 + Math.random() * 1500), '')
   }
+  // Bank and UPI entries go to one of the two sample accounts.
+  for (const t of ['trades', 'trade_payments', 'expenses', 'capital']) db.prepare(`UPDATE ${t} SET bank_account_id = CASE WHEN id % 3 = 0 THEN ? ELSE ? END WHERE mode != 'cash'`).run(kvb, sbi)
+  db.prepare('UPDATE trade_payments SET bank_account_id = (SELECT t.bank_account_id FROM trades t WHERE t.id = trade_id)').run()
 }

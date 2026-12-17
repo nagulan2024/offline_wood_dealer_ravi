@@ -11,6 +11,9 @@ import { DataTable, type Column } from '../components/DataTable'
 import { DateRangePicker, SearchBox, Toolbar, useDateRange } from '../components/Filters'
 import { ExportMenu } from '../components/ExportMenu'
 import { SectionCard } from '../components/Layout'
+import { PayBadge, PaySelect } from '../components/Bank'
+import { CASH, payLabel, type PayChoice } from '../lib/banks'
+import { BankAccountsSection } from './BankAccounts'
 
 const KIND_TONE: Record<CashKind, Tone> = { capital: 'green', withdraw: 'violet', receipt: 'green', supplier: 'blue', lorry: 'amber', labour: 'amber', other: 'slate' }
 const rs = (n: number) => money(n).replace('₹', 'Rs ')
@@ -78,7 +81,7 @@ function CashBook() {
       ),
       mobile: 'title',
     },
-    { key: 'mode', header: 'Mode', cell: (r) => MODE_LABELS[r.mode], mobile: 'detail' },
+    { key: 'mode', header: 'Cash / bank', cell: (r) => <PayBadge mode={r.mode} accountId={r.bankAccountId} />, mobile: 'detail' },
     { key: 'in', header: 'Money in', cell: (r) => (r.amount > 0 ? <span className="text-brand-700 font-semibold">{money(r.amount)}</span> : ''), align: 'right', mobile: 'hide' },
     { key: 'out', header: 'Money out', cell: (r) => (r.amount < 0 ? <span className="text-red-600 font-semibold">{money(-r.amount)}</span> : ''), align: 'right', mobile: 'hide' },
     {
@@ -110,7 +113,7 @@ function CashBook() {
                   { header: 'Date', value: (r) => r.date, type: 'date' },
                   { header: 'Type', value: (r) => CASH_KIND_LABELS[r.kind] },
                   { header: 'Details', value: (r) => [r.title, r.detail].filter(Boolean).join(' - ') },
-                  { header: 'Mode', value: (r) => MODE_LABELS[r.mode] },
+                  { header: 'Cash / bank', value: (r) => payLabel(r.mode, r.bankAccountId, data.bankAccounts) },
                   { header: 'Money in', value: (r) => (r.amount > 0 ? r.amount : ''), type: 'money' },
                   { header: 'Money out', value: (r) => (r.amount < 0 ? -r.amount : ''), type: 'money' },
                   { header: 'Balance', value: (r) => r.balance, type: 'money' },
@@ -180,6 +183,8 @@ function CashBook() {
           </dl>
         </SectionCard>
       </div>
+
+      <BankAccountsSection accounts={data.bankAccounts} rows={all} />
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 mb-5">
         <StatCard label="Opening balance" value={money(broughtForward)} sub={range.from ? `Before ${fmtDate(range.from)}` : 'Start of records'} icon={<Landmark size={20} />} tone="slate" />
@@ -261,7 +266,8 @@ function Line({ label, value, sign }: { label: string; value: number; sign: '+' 
 
 function CapitalForm({ entry, type, hasOpening, onClose }: { entry: CapitalEntry | null; type: CapitalType; hasOpening: boolean; onClose: () => void }) {
   const { toast } = useUi()
-  const [f, setF] = useState({ date: entry?.date || today(), type: entry?.type || type, amount: entry ? String(entry.amount) : '', mode: (entry?.mode || 'cash') as PayMode, notes: entry?.notes || '' })
+  const [f, setF] = useState({ date: entry?.date || today(), type: entry?.type || type, amount: entry ? String(entry.amount) : '', notes: entry?.notes || '' })
+  const [pay, setPay] = useState<PayChoice>(entry ? { mode: entry.mode, bankAccountId: entry.bankAccountId } : CASH)
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
   const types = (Object.keys(CAPITAL_LABELS) as CapitalType[]).filter((t) => t !== 'opening' || !hasOpening)
@@ -270,7 +276,7 @@ function CapitalForm({ entry, type, hasOpening, onClose }: { entry: CapitalEntry
     const amount = round2(Number(f.amount) || 0)
     if (amount <= 0) return setErr('Amount must be more than 0')
     setBusy(true)
-    const body = { date: f.date, type: f.type, amount, mode: f.mode, notes: f.notes.trim() }
+    const body = { date: f.date, type: f.type, amount, mode: pay.mode, bankAccountId: pay.bankAccountId ?? null, notes: f.notes.trim() }
     try {
       await mutate(() => (entry?.id ? api(`/capital/${entry.id}`, { method: 'PUT', body }) : api('/capital', { body })))
       toast(entry?.id ? 'Capital entry updated' : `${CAPITAL_LABELS[f.type]}: ${money(amount)} saved`)
@@ -320,15 +326,7 @@ function CapitalForm({ entry, type, hasOpening, onClose }: { entry: CapitalEntry
           <input type="number" inputMode="decimal" step="0.01" min="0" className="input" value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} placeholder="e.g. 1000000" required autoFocus={!entry} />
         </Field>
         {Number(f.amount) > 0 && <div className="col-span-2 -mt-2 text-sm font-semibold text-brand-800">{money(Number(f.amount))}</div>}
-        <Field label="Cash / bank" className="col-span-2">
-          <select className="input" value={f.mode} onChange={(e) => setF({ ...f, mode: e.target.value as PayMode })}>
-            {Object.entries(MODE_LABELS).map(([k, v]) => (
-              <option key={k} value={k}>
-                {v}
-              </option>
-            ))}
-          </select>
-        </Field>
+        <PaySelect className="col-span-2" label={f.type === 'withdraw' ? 'Taken from (cash / bank account)' : 'Put into (cash / bank account)'} value={pay} onChange={setPay} />
         <Field label="Note" className="col-span-2">
           <textarea className="input" rows={2} value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} placeholder={f.type === 'withdraw' ? 'e.g. Owner drawings' : 'e.g. From savings, bank loan'} />
         </Field>

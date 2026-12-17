@@ -160,6 +160,7 @@ export interface CashRow {
   title: string
   detail: string
   mode: PayMode
+  bankAccountId?: number
   /** Money in (+) or out (−). */
   amount: number
   /** Balance after this row, from the very first entry. */
@@ -185,17 +186,17 @@ export function cashBook(d: AllData): CashRow[] {
   const rows: Omit<CashRow, 'balance'>[] = []
   for (const c of d.capital) {
     const out = c.type === 'withdraw'
-    rows.push({ id: `c${c.id}`, date: c.date, at: c.createdAt, kind: out ? 'withdraw' : 'capital', title: c.type === 'opening' ? 'Opening capital' : out ? 'Capital withdrawn' : 'Capital added', detail: c.notes || '', mode: c.mode, amount: out ? -c.amount : c.amount })
+    rows.push({ id: `c${c.id}`, date: c.date, at: c.createdAt, kind: out ? 'withdraw' : 'capital', title: c.type === 'opening' ? 'Opening capital' : out ? 'Capital withdrawn' : 'Capital added', detail: c.notes || '', mode: c.mode, bankAccountId: c.bankAccountId, amount: out ? -c.amount : c.amount })
   }
   const trades = (list: AllData['sales'], sign: 1 | -1) => {
     for (const t of list)
       t.payments.forEach((p, i) =>
-        rows.push({ id: `${sign > 0 ? 's' : 'p'}${t.id}-${i}`, date: p.date, at: t.createdAt + i, kind: sign > 0 ? 'receipt' : 'supplier', title: t.partyName, detail: [t.billNo, p.note].filter(Boolean).join(' · '), mode: p.mode, amount: sign * p.amount }),
+        rows.push({ id: `${sign > 0 ? 's' : 'p'}${t.id}-${i}`, date: p.date, at: t.createdAt + i, kind: sign > 0 ? 'receipt' : 'supplier', title: t.partyName, detail: [t.billNo, p.note].filter(Boolean).join(' · '), mode: p.mode, bankAccountId: p.bankAccountId, amount: sign * p.amount }),
       )
   }
   trades(d.sales, 1)
   trades(d.purchases, -1)
-  for (const e of d.expenses) rows.push({ id: `e${e.id}`, date: e.date, at: e.createdAt, kind: e.category, title: e.paidTo, detail: [e.vehicleNo, e.notes].filter(Boolean).join(' · '), mode: e.mode, amount: -e.amount })
+  for (const e of d.expenses) rows.push({ id: `e${e.id}`, date: e.date, at: e.createdAt, kind: e.category, title: e.paidTo, detail: [e.vehicleNo, e.notes].filter(Boolean).join(' · '), mode: e.mode, bankAccountId: e.bankAccountId, amount: -e.amount })
   rows.sort((a, b) => a.date.localeCompare(b.date) || a.at - b.at || a.id.localeCompare(b.id))
   let bal = 0
   return rows.map((r) => ({ ...r, amount: round2(r.amount), balance: (bal = round2(bal + r.amount)) }))

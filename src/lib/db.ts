@@ -31,6 +31,7 @@ export interface PaymentEntry {
   date: string
   amount: number
   mode: PayMode
+  bankAccountId?: number
   note?: string
 }
 
@@ -50,6 +51,8 @@ export interface Trade {
   paid: number
   balance: number
   mode: PayMode
+  /** Which of the dealer's bank accounts, for bank and UPI. */
+  bankAccountId?: number
   notes?: string
   /** Weighbridge: gross (lorry + wood) and tare (empty lorry), both in kg. Net = gross − tare. */
   grossWeight?: number
@@ -69,6 +72,7 @@ export interface Expense {
   paidTo: string
   amount: number
   mode: PayMode
+  bankAccountId?: number
   vehicleNo?: string
   notes?: string
   createdAt: number
@@ -82,9 +86,27 @@ export interface CapitalEntry {
   type: CapitalType
   amount: number
   mode: PayMode
+  bankAccountId?: number
   notes?: string
   createdAt: number
   createdBy: string
+}
+
+/** One of the dealer's own bank accounts. */
+export interface BankAccount {
+  id?: number
+  /** Code from the built-in bank list (sbi, hdfc, ...) or 'other'. */
+  bank: string
+  bankName: string
+  holder?: string
+  accountNo?: string
+  ifsc?: string
+  branch?: string
+  upiId?: string
+  /** Optional uploaded logo (data URL); otherwise the built-in badge is shown. */
+  logo?: string
+  active: boolean
+  createdAt: number
 }
 
 export interface BusinessProfile {

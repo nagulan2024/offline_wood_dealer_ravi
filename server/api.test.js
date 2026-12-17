@@ -159,3 +159,31 @@ test('older databases get the new weighbridge columns', async () => {
   assert.ok(cols.includes('gross_weight') && cols.includes('tare_weight') && cols.includes('slip_no'))
   db.close()
 })
+
+test('bank accounts: saved by the owner, named on bank and UPI entries', async () => {
+  const t = (await call('/login', { body: { username: 'ravi', password: 'secret123' } })).data.token
+  const staff = (await call('/login', { body: { username: 'staff1', password: 'staff123' } })).data.token
+  assert.equal((await call('/bank-accounts', { token: staff, body: { bankName: 'SBI' } })).status, 403)
+  assert.equal((await call('/bank-accounts', { token: t, body: { bankName: 'SBI', ifsc: 'bad' } })).status, 400)
+  const sbi = await call('/bank-accounts', { token: t, body: { bank: 'sbi', bankName: 'State Bank of India', accountNo: '3012 3456 789', ifsc: 'sbin0001234', branch: 'Salem', upiId: 'ravi@sbi' } })
+  assert.equal(sbi.status, 200)
+  assert.equal(sbi.data.ifsc, 'SBIN0001234')
+  assert.equal(sbi.data.accountNo, '30123456789')
+  const id = sbi.data.id
+  const sale = await call('/trades/sales', { token: t, body: { date: '2026-12-05', partyName: 'Bank Buyer', quantity: 1, unit: 'ton', rate: 1000, paid: 400, mode: 'bank', bankAccountId: id } })
+  assert.equal(sale.data.bankAccountId, id)
+  assert.equal(sale.data.payments[0].bankAccountId, id)
+  const pay = await call(`/trades/sales/${sale.data.id}/payments`, { token: staff, body: { date: '2026-12-06', amount: 600, mode: 'upi', bankAccountId: id } })
+  assert.equal(pay.data.payments[1].bankAccountId, id)
+  // Cash ignores the account
+  const e = await call('/expenses', { token: t, body: { date: '2026-12-05', category: 'labour', paidTo: 'Crew', amount: 100, mode: 'cash', bankAccountId: id } })
+  assert.equal(e.data.bankAccountId, undefined)
+  const c = await call('/capital', { token: t, body: { date: '2026-12-05', type: 'add', amount: 5000, mode: 'bank', bankAccountId: id } })
+  assert.equal(c.data.bankAccountId, id)
+  assert.equal((await call('/expenses', { token: t, body: { date: '2026-12-05', category: 'lorry', paidTo: 'X', amount: 1, mode: 'bank', bankAccountId: 9999 } })).status, 400)
+  // In use: cannot delete; staff still see the account list to pick from
+  assert.equal((await call(`/bank-accounts/${id}`, { token: t, method: 'DELETE' })).status, 400)
+  assert.equal((await call('/data', { token: staff })).data.bankAccounts[0].bankName, 'State Bank of India')
+  const backup = (await call('/backup', { token: t })).data
+  assert.equal(backup.bank_accounts.length, 1)
+})

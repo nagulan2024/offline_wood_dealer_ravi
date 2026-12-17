@@ -32,6 +32,7 @@ On a phone, open the address shown in that window or in **Settings → Open on p
 | Outgoing payments | Lorry charges, labour charges and other expenses: date, paid to, amount, cash/bank/UPI, vehicle, note. |
 | Suppliers / Customers | Master lists with phone, address, opening balance, ledger and live outstanding. |
 | Cash & Capital (owner) | Opening capital with date, add or withdraw capital, and a cash book of every money movement with a running balance. **Cash balance = capital added − capital withdrawn − supplier payments + customer receipts − lorry − labour − other expenses**, also split by cash, bank and UPI. |
+| Bank accounts (owner) | On the Cash & Capital page: bank (25 common Indian banks built in, or any other), account holder, account number, IFSC, branch, UPI ID, and a logo (a built-in badge in the bank's colour, or upload your own). Every "Cash / bank" choice (sales, purchases, Pay/Receive, lorry and labour payments, capital) lists the accounts by name, and lists, the cash book, exports and bills show which bank account was used, with its logo. |
 | Reports | Daily accounts, monthly accounts, customer outstanding, supplier outstanding, profit and loss. |
 | Settings | Business details, change password, users and roles, backup and restore, phone access, sample data. |
 

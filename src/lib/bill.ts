@@ -1,5 +1,6 @@
 import type { Trade } from './db'
-import { getBusiness } from './store'
+import { getBankAccounts, getBusiness } from './store'
+import { accountDetails, payLabel } from './banks'
 import { amount, fmtDate, kg, qty } from './format'
 
 /** Single bill / voucher as a PDF, for a sale (invoice) or purchase (voucher). */
@@ -53,6 +54,23 @@ export async function billPDF(t: Trade, kind: 'sales' | 'purchases', mode: 'down
   line('Total', `Rs ${amount(t.total)}`, true)
   line(kind === 'sales' ? 'Received' : 'Paid', `Rs ${amount(t.paid)}`)
   line('Balance', `Rs ${amount(t.balance)}`, true)
+  const accounts = getBankAccounts()
+  const last = t.payments[t.payments.length - 1]
+  if (last) {
+    doc.setFont('helvetica', 'normal').setFontSize(9).setTextColor(90)
+    doc.text(`${kind === 'sales' ? 'Received by' : 'Paid by'}: ${payLabel(last.mode, last.bankAccountId, accounts)}`, 28, y - 18)
+    doc.setTextColor(20)
+  }
+  // On a sales bill, print the dealer's bank details so the customer knows where to pay.
+  const payTo = kind === 'sales' ? accounts.find((a) => a.id === t.bankAccountId) || accounts.find((a) => a.active) : undefined
+  if (payTo) {
+    y += 4
+    doc.setFont('helvetica', 'bold').setFontSize(9).setTextColor(40).text('Bank details for payment', 28, y)
+    doc.setFont('helvetica', 'normal').setTextColor(70)
+    const lines = [payTo.holder && `Name: ${payTo.holder}`, accountDetails(payTo), payTo.upiId && `UPI: ${payTo.upiId}`].filter(Boolean) as string[]
+    doc.text(lines, 28, y + 13, { maxWidth: w - 56 })
+    y += 13 + lines.length * 12
+  }
   if (t.notes) {
     doc.setFont('helvetica', 'normal').setFontSize(9).setTextColor(90)
     doc.text(`Note: ${t.notes}`, 28, y + 6, { maxWidth: w - 56 })

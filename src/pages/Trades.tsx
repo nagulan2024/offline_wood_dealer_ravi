@@ -1,11 +1,13 @@
 import { useMemo, useState, type FormEvent } from 'react'
 import { AlertTriangle, Camera, CircleDollarSign, FileDown, Image as ImageIcon, Pencil, Plus, Scale, ShoppingCart, Trash2, Truck, Wallet, X } from 'lucide-react'
-import type { PayMode, Trade, Unit } from '../lib/db'
+import type { Trade, Unit } from '../lib/db'
 import { api } from '../lib/api'
 import { mutate } from '../lib/store'
 import { matches, sum, useAllData } from '../lib/data'
-import { fmtDate, kg, MODE_LABELS, money, qty, rangeLabel, round2, toTons, today } from '../lib/format'
+import { fmtDate, kg, money, qty, rangeLabel, round2, toTons, today } from '../lib/format'
 import { compressImage } from '../lib/image'
+import { PayBadge, PaySelect } from '../components/Bank'
+import { CASH, payLabel, type PayChoice } from '../lib/banks'
 import { useAuth } from '../lib/auth'
 import { billPDF } from '../lib/bill'
 import { Badge, EmptyState, Field, Modal, PageHeader, Segmented, StatCard, useUi } from '../components/ui'
@@ -76,6 +78,16 @@ export function TradesPage({ kind }: { kind: Kind }) {
     { key: 'total', header: 'Total', cell: (r) => money(r.total), align: 'right', mobile: 'value' },
     { key: 'paid', header: T.paidShort, cell: (r) => money(r.paid), align: 'right', mobile: 'detail' },
     {
+      key: 'by',
+      header: 'Paid by',
+      // The latest payment shows which bank account (or cash) the money went through.
+      cell: (r) => {
+        const last = r.payments[r.payments.length - 1]
+        return last ? <PayBadge mode={last.mode} accountId={last.bankAccountId} compact /> : <span className="text-slate-400">—</span>
+      },
+      mobile: 'detail',
+    },
+    {
       key: 'balance',
       header: 'Balance',
       cell: (r) => (r.balance > 0.004 ? <span className="text-red-600 font-semibold">{money(r.balance)}</span> : <Badge tone="green">Settled</Badge>),
@@ -113,7 +125,7 @@ export function TradesPage({ kind }: { kind: Kind }) {
                   { header: 'Total', value: (r) => r.total, type: 'money' },
                   { header: T.paidShort, value: (r) => r.paid, type: 'money' },
                   { header: 'Balance', value: (r) => r.balance, type: 'money' },
-                  { header: 'Mode', value: (r) => MODE_LABELS[r.mode] },
+                  { header: 'Paid by', value: (r) => payLabel(r.mode, r.bankAccountId, data?.bankAccounts) },
                 ],
                 totals: { Date: 'Total', Total: tot.total, [T.paidShort]: tot.paid, Balance: tot.balance },
                 summary: [
@@ -200,12 +212,12 @@ export function TradeForm({ kind, trade, onClose }: { kind: Kind; trade: Trade |
     unit: (trade?.unit || 'ton') as Unit,
     rate: trade ? String(trade.rate) : '',
     paid: trade ? String(trade.paid) : '',
-    mode: (trade?.mode || 'cash') as PayMode,
     notes: trade?.notes || '',
     grossWeight: trade?.grossWeight != null ? String(trade.grossWeight) : '',
     tareWeight: trade?.tareWeight != null ? String(trade.tareWeight) : '',
     slipNo: trade?.slipNo || '',
   })
+  const [pay, setPay] = useState<PayChoice>(trade ? { mode: trade.mode, bankAccountId: trade.bankAccountId } : CASH)
   // undefined = keep the saved photo, null = remove it, string = new photo
   const [photo, setPhoto] = useState<string | null | undefined>(undefined)
   const [viewPhoto, setViewPhoto] = useState<string | null>(null)
@@ -267,7 +279,8 @@ export function TradeForm({ kind, trade, onClose }: { kind: Kind; trade: Trade |
         unit: f.unit,
         rate: Number(f.rate),
         paid,
-        mode: f.mode,
+        mode: pay.mode,
+        bankAccountId: pay.bankAccountId ?? null,
         notes: f.notes.trim(),
         grossWeight: weighed ? gross : null,
         tareWeight: weighed ? tare : null,
@@ -404,15 +417,7 @@ export function TradeForm({ kind, trade, onClose }: { kind: Kind; trade: Trade |
             </button>
           </div>
         </Field>
-        <Field label="Payment mode" className="col-span-1 sm:col-span-2">
-          <select className="input" value={f.mode} onChange={set('mode')}>
-            {Object.entries(MODE_LABELS).map(([k, v]) => (
-              <option key={k} value={k}>
-                {v}
-              </option>
-            ))}
-          </select>
-        </Field>
+        <PaySelect className="col-span-1 sm:col-span-2" label="Paid by (cash / bank)" value={pay} onChange={setPay} />
         <Field label="Balance (auto)" className="col-span-2 sm:col-span-2">
           <div className={`input flex items-center font-bold tabular-nums ${balance > 0 ? 'bg-red-50 text-red-700 border-red-200' : 'bg-brand-50 text-brand-800 border-brand-200'}`}>{money(balance)}</div>
         </Field>
@@ -426,8 +431,10 @@ export function TradeForm({ kind, trade, onClose }: { kind: Kind; trade: Trade |
               {trade.payments.map((p, i) => (
                 <div key={i} className="flex justify-between gap-3 px-3 py-2">
                   <span className="text-slate-600">
-                    {fmtDate(p.date)} · {MODE_LABELS[p.mode]}
-                    {p.note ? ` · ${p.note}` : ''}
+                    <span className="inline-flex items-center gap-1.5 flex-wrap">
+                      {fmtDate(p.date)} · <PayBadge mode={p.mode} accountId={p.bankAccountId} compact />
+                      {p.note ? ` · ${p.note}` : ''}
+                    </span>
                   </span>
                   <span className="font-semibold tabular-nums">{money(p.amount)}</span>
                 </div>
@@ -443,7 +450,8 @@ export function TradeForm({ kind, trade, onClose }: { kind: Kind; trade: Trade |
 
 function PaymentForm({ kind, trade, onClose }: { kind: Kind; trade: Trade; onClose: () => void }) {
   const { toast } = useUi()
-  const [f, setF] = useState({ date: today(), amount: String(trade.balance), mode: 'cash' as PayMode, note: '' })
+  const [f, setF] = useState({ date: today(), amount: String(trade.balance), note: '' })
+  const [pay, setPay] = useState<PayChoice>(CASH)
   const [err, setErr] = useState('')
   const submit = async (e: FormEvent) => {
     e.preventDefault()
@@ -451,7 +459,7 @@ function PaymentForm({ kind, trade, onClose }: { kind: Kind; trade: Trade; onClo
     if (amt <= 0) return setErr('Enter an amount more than 0')
     if (amt > trade.balance + 0.004) return setErr(`Amount cannot be more than the balance (${money(trade.balance)})`)
     try {
-      await mutate(() => api(`/trades/${kind}/${trade.id}/payments`, { body: { date: f.date, amount: amt, mode: f.mode, note: f.note.trim() } }))
+      await mutate(() => api(`/trades/${kind}/${trade.id}/payments`, { body: { date: f.date, amount: amt, mode: pay.mode, bankAccountId: pay.bankAccountId ?? null, note: f.note.trim() } }))
       toast(`${money(amt)} ${kind === 'sales' ? 'received from' : 'paid to'} ${trade.partyName}`)
       onClose()
     } catch (e2) {
@@ -485,15 +493,7 @@ function PaymentForm({ kind, trade, onClose }: { kind: Kind; trade: Trade; onClo
         <Field label="Date">
           <input type="date" className="input" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} required />
         </Field>
-        <Field label="Mode">
-          <select className="input" value={f.mode} onChange={(e) => setF({ ...f, mode: e.target.value as PayMode })}>
-            {Object.entries(MODE_LABELS).map(([k, v]) => (
-              <option key={k} value={k}>
-                {v}
-              </option>
-            ))}
-          </select>
-        </Field>
+        <PaySelect value={pay} onChange={setPay} label={kind === 'sales' ? 'Received in' : 'Paid from'} />
         <Field label="Amount (₹)" className="col-span-2">
           <input type="number" inputMode="decimal" step="0.01" className="input text-lg font-semibold" value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} autoFocus />
         </Field>
