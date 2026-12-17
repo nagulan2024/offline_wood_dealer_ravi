@@ -1,10 +1,14 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { Building2, DatabaseBackup, Download, KeyRound, MonitorSmartphone, Plus, Trash2, Upload, UserCog, Sparkles } from 'lucide-react'
+import { Building2, DatabaseBackup, Download, FileSpreadsheet, FileText, KeyRound, Printer, MonitorSmartphone, Plus, Trash2, Upload, UserCog, Sparkles } from 'lucide-react'
 import type { BusinessProfile, Role, User } from '../lib/db'
 import { useAuth } from '../lib/auth'
 import { api, getToken } from '../lib/api'
 import { mutate, refresh, setBusiness, useBusiness, useStore } from '../lib/store'
-import { downloadBlob } from '../lib/export'
+import { downloadBlob, exportBookExcel, exportBookPDF, printBook } from '../lib/export'
+import { fullReport } from '../lib/fullReport'
+import { useAllData } from '../lib/data'
+import { rangeLabel } from '../lib/format'
+import { DateRangePicker, useDateRange } from '../components/Filters'
 import { Badge, Field, Modal, PageHeader, useUi } from '../components/ui'
 import { SectionCard } from '../components/Layout'
 
@@ -370,6 +374,7 @@ function BackupCard() {
           </button>
           <input ref={fileRef} type="file" accept="application/json,.json" className="hidden" onChange={(e) => onRestore(e.target.files?.[0])} />
         </div>
+        <FullReport />
         <div className="border-t border-slate-100 pt-4 flex flex-wrap gap-2">
           {empty && (
             <button
@@ -412,6 +417,51 @@ function BackupCard() {
         </div>
       </div>
     </SectionCard>
+  )
+}
+
+/** The whole accounts book (summary, purchases, sales, payments, capital, cash book, parties, banks) as PDF, Excel or print. */
+function FullReport() {
+  const data = useAllData()
+  const { toast } = useUi()
+  const [range, setRange] = useDateRange('all')
+  const [busy, setBusy] = useState('')
+  const run = async (kind: 'pdf' | 'excel' | 'print') => {
+    if (!data) return
+    setBusy(kind)
+    try {
+      const label = rangeLabel(range)
+      const specs = fullReport(data, range, label)
+      const file = `wood-dealer-full-backup-${range.from || 'all'}${range.to ? `-to-${range.to}` : ''}`
+      if (kind === 'pdf') await exportBookPDF(specs, file, 'Full backup report')
+      else if (kind === 'excel') await exportBookExcel(specs, file)
+      else await printBook(specs, 'Full backup report')
+      if (kind !== 'print') toast(kind === 'pdf' ? 'Full backup PDF downloaded' : 'Full backup Excel downloaded')
+    } catch (e) {
+      console.error(e)
+      toast('Could not make the report. Please try again.', 'error')
+    }
+    setBusy('')
+  }
+  return (
+    <div className="rounded-2xl border border-slate-200 p-3 sm:p-4">
+      <div className="font-semibold text-slate-900">Full backup as PDF, Excel or print</div>
+      <p className="text-xs text-slate-500 mt-0.5 mb-3">
+        Everything in one file to read or keep: summary, purchases, sales, bill payments, lorry and labour, capital, cash book, monthly accounts, customers, suppliers and bank accounts. To restore the app later, use the backup file above.
+      </p>
+      <div className="flex flex-wrap items-center gap-2">
+        <DateRangePicker value={range} onChange={setRange} />
+        <button className="btn-secondary" disabled={!data || !!busy} onClick={() => run('pdf')}>
+          <FileText size={16} className="text-red-600" /> {busy === 'pdf' ? 'Preparing…' : 'PDF'}
+        </button>
+        <button className="btn-secondary" disabled={!data || !!busy} onClick={() => run('excel')}>
+          <FileSpreadsheet size={16} className="text-brand-700" /> {busy === 'excel' ? 'Preparing…' : 'Excel'}
+        </button>
+        <button className="btn-secondary" disabled={!data || !!busy} onClick={() => run('print')}>
+          <Printer size={16} /> Print
+        </button>
+      </div>
+    </div>
   )
 }
 
