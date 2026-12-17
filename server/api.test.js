@@ -4,6 +4,27 @@ import { openDb } from './db.js'
 import { createApp } from './app.js'
 
 let server, base, owner
+
+/** Reads an .xlsx the way the browser does before a restore: { sheetName: rows of plain values }. */
+async function readSheets(buf) {
+  const ExcelJS = (await import('exceljs')).default
+  const wb = new ExcelJS.Workbook()
+  await wb.xlsx.load(buf)
+  const out = {}
+  wb.eachSheet((ws) => {
+    const rows = []
+    ws.eachRow({ includeEmpty: true }, (row, n) => {
+      const vals = []
+      row.eachCell({ includeEmpty: true }, (cell, c) => {
+        const v = cell.value
+        vals[c - 1] = v && typeof v === 'object' ? (v.richText ? v.richText.map((x) => x.text).join('') : (v.result ?? v.text ?? String(v))) : v
+      })
+      rows[n - 1] = vals
+    })
+    out[ws.name] = rows
+  })
+  return out
+}
 const call = async (path, { token, method, body } = {}) => {
   const res = await fetch(base + path, {
     method: method || (body ? 'POST' : 'GET'),
@@ -71,7 +92,7 @@ test('staff can add entries but cannot delete, manage users or back up', async (
 })
 
 test('backup and restore round trip', async () => {
-  const backup = (await call('/backup', { token: owner })).data
+  const backup = (await call('/backup?format=json', { token: owner })).data
   assert.equal(backup.format, 'sqlite')
   await call('/wipe', { token: owner, body: {} })
   assert.equal((await call('/data', { token: owner })).data.sales.length, 0)
@@ -136,7 +157,7 @@ test('capital: owner only, one opening entry, hidden from staff', async () => {
   const staff = (await call('/login', { body: { username: 'staff1', password: 'staff123' } })).data.token
   assert.equal((await call('/data', { token: staff })).data.capital.length, 0)
   assert.equal((await call('/capital', { token: staff, body: { date: '2026-12-02', type: 'add', amount: 1 } })).status, 403)
-  const backup = (await call('/backup', { token: t })).data
+  const backup = (await call('/backup?format=json', { token: t })).data
   assert.equal(backup.capital.length, 2)
   await call('/wipe', { token: t, body: {} })
   assert.equal((await call('/data', { token: t })).data.capital.length, 0)
@@ -184,7 +205,7 @@ test('bank accounts: saved by the owner, named on bank and UPI entries', async (
   // In use: cannot delete; staff still see the account list to pick from
   assert.equal((await call(`/bank-accounts/${id}`, { token: t, method: 'DELETE' })).status, 400)
   assert.equal((await call('/data', { token: staff })).data.bankAccounts[0].bankName, 'State Bank of India')
-  const backup = (await call('/backup', { token: t })).data
+  const backup = (await call('/backup?format=json', { token: t })).data
   assert.equal(backup.bank_accounts.length, 1)
 })
 
@@ -214,9 +235,30 @@ test('automatic backup: schedule, folder, keeps the last copies', async () => {
   const s = (await call('/auto-backup', { token: t })).data
   assert.ok(s.last.at > 0 && s.nextAt - s.last.at === 7 * 24 * 60 * 60 * 1000)
   // The file is a normal backup that restores
-  const backup = JSON.parse(fs.readFileSync(s.last.file, 'utf8'))
-  assert.equal(backup.app, 'wood-dealer-manager')
-  assert.equal((await call('/restore', { token: t, body: backup })).status, 200)
+  assert.ok(s.last.file.endsWith('.xlsx'))
+  const sheets = await readSheets(fs.readFileSync(s.last.file))
+  assert.equal((await call('/restore', { token: t, body: { format: 'sheets', sheets } })).status, 200)
   const t2 = (await call('/login', { body: { username: 'ravi', password: 'secret123' } })).data.token
   assert.equal((await call('/auto-backup', { token: t2 })).data.folder, folder)
+})
+
+test('Excel backup: opens as a workbook and restores everything, photos included', async () => {
+  const t = (await call('/login', { body: { username: 'ravi', password: 'secret123' } })).data.token
+  await call('/wipe', { token: t, body: {} })
+  await call('/sample', { token: t, body: {} })
+  const p = (await call('/data', { token: t })).data.purchases[0]
+  const bigPhoto = 'data:image/jpeg;base64,' + 'A'.repeat(70000) + '=='
+  await call(`/trades/purchases/${p.id}`, { token: t, method: 'PUT', body: { ...p, slipPhoto: bigPhoto } })
+  const before = (await call('/data', { token: t })).data
+  const res = await fetch(base + '/backup', { headers: { Authorization: `Bearer ${t}` } })
+  assert.match(res.headers.get('content-type'), /spreadsheetml/)
+  const sheets = await readSheets(Buffer.from(await res.arrayBuffer()))
+  assert.ok(sheets['Read me'] && sheets['Purchases & sales'] && sheets['Slip photos'])
+  await call('/wipe', { token: t, body: {} })
+  assert.equal((await call('/restore', { token: t, body: { format: 'sheets', sheets: { ...sheets, 'Read me': [['x', 'y']] } } })).status, 400)
+  assert.equal((await call('/restore', { token: t, body: { format: 'sheets', sheets } })).status, 200)
+  const t2 = (await call('/login', { body: { username: 'ravi', password: 'secret123' } })).data.token
+  const after = (await call('/data', { token: t2 })).data
+  assert.deepEqual(after, before)
+  assert.equal((await call(`/trades/purchases/${p.id}/photo`, { token: t2 })).data.data, bigPhoto)
 })

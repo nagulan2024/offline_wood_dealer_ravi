@@ -3,7 +3,7 @@ import express from 'express'
 import { getSetting, nextBillNo, setSetting, toBankAccount, toCapital, toExpense, toParty, toTrade, toUser, tx } from './db.js'
 import { authenticate, createSession, hashPassword, ownerOnly, verifyPassword } from './auth.js'
 import { loadSampleData } from './sample.js'
-import { APP, buildBackup, checkFolder, runBackup, SCHEDULES, status as autoStatus, TABLES } from './autobackup.js'
+import { APP, backupFromSheets, buildBackup, buildBackupXlsx, checkFolder, runBackup, SCHEDULES, status as autoStatus, TABLES } from './autobackup.js'
 
 const KINDS = ['purchases', 'sales']
 const MODES = ['cash', 'bank', 'upi']
@@ -474,11 +474,16 @@ export function createApp(db, { dbFile = '' } = {}) {
     })
   })
 
-  app.get('/api/backup', ownerOnly, (_req, res) => {
+  app.get('/api/backup', ownerOnly, (req, res) => {
     setSetting(db, 'lastBackup', Date.now())
-    const out = buildBackup(db)
-    res.setHeader('Content-Disposition', `attachment; filename="wood-dealer-backup-${today()}.json"`)
-    res.json(out)
+    // Excel by default (opens in Excel and restores); ?format=json gives the older JSON file.
+    if (req.query.format === 'json') {
+      res.setHeader('Content-Disposition', `attachment; filename="wood-dealer-backup-${today()}.json"`)
+      return res.json(buildBackup(db))
+    }
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+    res.setHeader('Content-Disposition', `attachment; filename="wood-dealer-backup-${today()}.xlsx"`)
+    res.send(buildBackupXlsx(db))
   })
 
   /* ---------- automatic backup (owner) ---------- */
@@ -507,7 +512,8 @@ export function createApp(db, { dbFile = '' } = {}) {
   })
 
   app.post('/api/restore', ownerOnly, (req, res) => {
-    const data = req.body || {}
+    // An Excel backup arrives as its sheets (read in the browser); a JSON backup as it is.
+    const data = req.body?.format === 'sheets' ? backupFromSheets(req.body.sheets) : req.body || {}
     if (data.app !== APP || data.format !== 'sqlite' || !Array.isArray(data.users) || !data.users.length) bad('This file is not a Wood Dealer backup')
     // This computer's automatic backup setup stays as it is; it is not taken from the file.
     const keepLocal = ['autoBackup', 'autoBackupLast'].map((k) => [k, getSetting(db, k, null)])

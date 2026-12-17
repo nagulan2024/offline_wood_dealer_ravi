@@ -6,6 +6,7 @@ import { api, getToken } from '../lib/api'
 import { mutate, refresh, setBusiness, useBusiness, useStore } from '../lib/store'
 import { downloadBlob, exportBookExcel, exportBookPDF, printBook } from '../lib/export'
 import { fullReport } from '../lib/fullReport'
+import { readXlsxSheets } from '../lib/readXlsx'
 import { useAllData } from '../lib/data'
 import { rangeLabel } from '../lib/format'
 import { DateRangePicker, useDateRange } from '../components/Filters'
@@ -326,7 +327,8 @@ function BackupCard() {
     try {
       let data: unknown
       try {
-        data = JSON.parse(await file.text())
+        // Excel backups (.xlsx) are read here and sent as their sheets; older backups are JSON.
+        data = /\.xlsx$/i.test(file.name) ? { format: 'sheets', sheets: await readXlsxSheets(file) } : JSON.parse(await file.text())
       } catch {
         throw new Error('This file is not a valid backup.')
       }
@@ -359,20 +361,20 @@ function BackupCard() {
               try {
                 const res = await fetch('./api/backup', { headers: { Authorization: `Bearer ${getToken()}` } })
                 if (!res.ok) throw new Error('Backup failed')
-                downloadBlob(await res.blob(), `wood-dealer-backup-${new Date().toISOString().slice(0, 10)}.json`)
-                toast('Backup file downloaded')
+                downloadBlob(await res.blob(), `wood-dealer-backup-${new Date().toISOString().slice(0, 10)}.xlsx`)
+                toast('Backup downloaded as an Excel file')
                 refresh()
               } catch (e) {
                 toast((e as Error).message, 'error')
               }
             }}
           >
-            <Download size={16} /> Download backup
+            <Download size={16} /> Download backup (Excel)
           </button>
           <button className="btn-secondary" onClick={() => fileRef.current?.click()}>
             <Upload size={16} /> Restore from file
           </button>
-          <input ref={fileRef} type="file" accept="application/json,.json" className="hidden" onChange={(e) => onRestore(e.target.files?.[0])} />
+          <input ref={fileRef} type="file" accept=".xlsx,.json,application/json,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" className="hidden" onChange={(e) => onRestore(e.target.files?.[0])} />
         </div>
         <AutoBackup />
         <FullReport />
@@ -488,7 +490,7 @@ function AutoBackup() {
         <CalendarClock size={18} className="text-brand-700" /> Automatic backup
       </div>
       <p className="text-xs text-slate-500 mt-0.5 mb-3">
-        Saves a backup file to a folder on this computer by itself. Use a pen drive, or your Google Drive or OneDrive folder so a copy also goes online. It runs when the app starts and while it is open whenever a backup is due.
+        Saves a backup Excel file (.xlsx) to a folder on this computer by itself. Use a pen drive, or your Google Drive or OneDrive folder so a copy also goes online. It runs when the app starts and while it is open whenever a backup is due.
       </p>
       <div className="grid sm:grid-cols-6 gap-3">
         <div className="sm:col-span-6">

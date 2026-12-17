@@ -2,6 +2,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { getSetting, setSetting } from './db.js'
+import { writeXlsx } from './xlsx.js'
 
 export const APP = 'wood-dealer-manager'
 export const TABLES = ['users', 'settings', 'bank_accounts', 'parties', 'trades', 'trade_payments', 'expenses', 'capital', 'trade_photos']
@@ -13,6 +14,91 @@ const DAY = 24 * 60 * 60 * 1000
 export function buildBackup(db) {
   const out = { app: APP, version: 3, format: 'sqlite', exportedAt: new Date().toISOString() }
   for (const t of TABLES) out[t] = db.prepare(`SELECT * FROM ${t}`).all()
+  return out
+}
+
+/** Sheet name for each table in the Excel backup (the restore reads them back by these names). */
+export const SHEETS = {
+  users: 'Users',
+  settings: 'Settings',
+  bank_accounts: 'Bank accounts',
+  parties: 'Suppliers & customers',
+  trades: 'Purchases & sales',
+  trade_payments: 'Bill payments',
+  expenses: 'Outgoing payments',
+  capital: 'Capital',
+  trade_photos: 'Slip photos',
+}
+const CELL_MAX = 32000 // Excel holds at most 32,767 characters in a cell; longer text (photos) is split over columns
+
+/** The backup as an Excel workbook: a "Read me" sheet, then one sheet per table with the database columns. */
+export function buildBackupXlsx(db) {
+  const data = buildBackup(db)
+  const biz = getSetting(db, 'business', {})
+  const sheets = [
+    {
+      name: 'Read me',
+      widths: [28, 70],
+      rows: [
+        ['Wood Dealer Manager backup', ''],
+        ['app', APP],
+        ['format', 'sqlite-xlsx'],
+        ['version', data.version],
+        ['exportedAt', data.exportedAt],
+        ['Business', biz.name || ''],
+        ['Saved on', new Date().toLocaleString('en-IN')],
+        ['', ''],
+        ['How to restore', 'Open Wood Dealer Manager > Settings > Backup & restore > Restore from file, and pick this file.'],
+        ['Please note', 'Do not change the sheets or column names, or the file cannot be restored. Use the "Full backup as PDF, Excel or print" report to read your accounts.'],
+        ['', ''],
+        ['Sheet', 'Rows'],
+        ...TABLES.map((t) => [SHEETS[t], data[t].length]),
+      ],
+    },
+  ]
+  for (const t of TABLES) {
+    const cols = db.prepare(`PRAGMA table_info(${t})`).all().map((c) => c.name)
+    // How many columns each field needs (long text is split).
+    const parts = cols.map((c) => Math.max(1, ...data[t].map((r) => (typeof r[c] === 'string' ? Math.ceil(r[c].length / CELL_MAX) : 1))))
+    const header = cols.flatMap((c, i) => Array.from({ length: parts[i] }, (_, k) => (k === 0 ? c : `${c}__${k + 1}`)))
+    const rows = data[t].map((r) =>
+      cols.flatMap((c, i) => {
+        const v = r[c]
+        if (parts[i] === 1) return [v]
+        const s = typeof v === 'string' ? v : ''
+        return Array.from({ length: parts[i] }, (_, k) => s.slice(k * CELL_MAX, (k + 1) * CELL_MAX) || null)
+      }),
+    )
+    sheets.push({ name: SHEETS[t], rows: [header, ...rows], widths: header.map((h) => Math.min(40, Math.max(12, h.length + 4))) })
+  }
+  return writeXlsx(sheets)
+}
+
+/**
+ * Turns the sheets of an Excel backup ({ sheetName: rows }) back into the backup object.
+ * Empty cells are left out so the database fills in its defaults.
+ */
+export function backupFromSheets(sheets) {
+  if (!sheets || typeof sheets !== 'object') return {}
+  const info = Object.fromEntries((sheets['Read me'] || []).filter((r) => Array.isArray(r)).map((r) => [r[0], r[1]]))
+  if (info.app !== APP || info.format !== 'sqlite-xlsx') return {}
+  const out = { app: APP, format: 'sqlite', version: Number(info.version) || 3, exportedAt: String(info.exportedAt || '') }
+  for (const t of TABLES) {
+    const [header = [], ...rows] = Array.isArray(sheets[SHEETS[t]]) ? sheets[SHEETS[t]] : []
+    out[t] = rows
+      .filter((r) => Array.isArray(r) && r.some((v) => v !== null && v !== undefined && v !== ''))
+      .map((r) => {
+        const row = {}
+        header.forEach((h, i) => {
+          const v = r[i]
+          if (typeof h !== 'string' || v === null || v === undefined || v === '') return
+          const m = /^(.+)__(\d+)$/.exec(h)
+          if (m) row[m[1]] = (row[m[1]] ?? '') + String(v)
+          else row[h] = typeof v === 'number' || typeof v === 'string' ? v : String(v)
+        })
+        return row
+      })
+  }
   return out
 }
 
@@ -60,12 +146,12 @@ export function runBackup(db, dbFile, reason = 'scheduled') {
   const at = Date.now()
   try {
     checkFolder(folder)
-    const file = path.join(folder, `${PREFIX}${stamp(new Date(at))}.json`)
-    fs.writeFileSync(file, JSON.stringify(buildBackup(db)))
+    const file = path.join(folder, `${PREFIX}${stamp(new Date(at))}.xlsx`)
+    fs.writeFileSync(file, buildBackupXlsx(db))
     // Only our own automatic backup files are ever removed.
     const old = fs
       .readdirSync(folder)
-      .filter((f) => f.startsWith(PREFIX) && f.endsWith('.json'))
+      .filter((f) => f.startsWith(PREFIX) && (f.endsWith('.json') || f.endsWith('.xlsx')))
       .sort()
       .reverse()
       .slice(keep)

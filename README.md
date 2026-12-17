@@ -45,7 +45,7 @@ Every list has date-range and name search filters, and exports to **PDF**, **Exc
 
 ## Data and backup
 
-All data is in `data/wood-dealer.db`. Turn on **Settings → Automatic backup** (daily, every 1, 2 or 4 weeks) to save a backup file to a folder by itself, such as a pen drive or your Google Drive or OneDrive folder; it keeps the last copies you choose. You can also use **Settings → Download backup** (a JSON file) and keep it somewhere safe; **Restore from file** loads it into any installation. You can also copy the `data` folder while the app is closed.
+All data is in `data/wood-dealer.db`. Backups are **Excel files (.xlsx)**: they open in Excel (a sheet per part of the data) and **Restore from file** loads them back. Older `.json` backups still restore. Turn on **Settings → Automatic backup** (daily, every 1, 2 or 4 weeks) to save a backup file to a folder by itself, such as a pen drive or your Google Drive or OneDrive folder; it keeps the last copies you choose. You can also use **Settings → Download backup** (a JSON file) and keep it somewhere safe; **Restore from file** loads it into any installation. You can also copy the `data` folder while the app is closed.
 
 ## For developers
 
