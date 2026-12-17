@@ -1,10 +1,11 @@
 import { useMemo, useState, type FormEvent } from 'react'
-import { CircleDollarSign, FileDown, Pencil, Plus, ShoppingCart, Trash2, Truck, Wallet } from 'lucide-react'
+import { AlertTriangle, Camera, CircleDollarSign, FileDown, Image as ImageIcon, Pencil, Plus, Scale, ShoppingCart, Trash2, Truck, Wallet, X } from 'lucide-react'
 import type { PayMode, Trade, Unit } from '../lib/db'
 import { api } from '../lib/api'
 import { mutate } from '../lib/store'
 import { matches, sum, useAllData } from '../lib/data'
-import { fmtDate, MODE_LABELS, money, qty, rangeLabel, round2, toTons, today } from '../lib/format'
+import { fmtDate, kg, MODE_LABELS, money, qty, rangeLabel, round2, toTons, today } from '../lib/format'
+import { compressImage } from '../lib/image'
 import { useAuth } from '../lib/auth'
 import { billPDF } from '../lib/bill'
 import { Badge, EmptyState, Field, Modal, PageHeader, Segmented, StatCard, useUi } from '../components/ui'
@@ -37,7 +38,7 @@ export function TradesPage({ kind }: { kind: Kind }) {
     return list.filter(
       (t) =>
         inRange(t.date, range) &&
-        matches(q, t.partyName, t.billNo, t.item, t.vehicleNo, t.notes) &&
+        matches(q, t.partyName, t.billNo, t.item, t.vehicleNo, t.notes, t.slipNo) &&
         (status === 'all' || (status === 'due' ? t.balance > 0.004 : t.balance <= 0.004)),
     )
   }, [data, kind, range, q, status])
@@ -59,7 +60,18 @@ export function TradesPage({ kind }: { kind: Kind }) {
     { key: 'date', header: 'Date', cell: (r) => fmtDate(r.date), mobile: 'subtitle' },
     { key: 'bill', header: 'Bill no', cell: (r) => <span className="text-slate-500">{r.billNo}</span>, mobile: 'subtitle' },
     { key: 'party', header: T.party, cell: (r) => <span className="font-semibold text-slate-900">{r.partyName}</span>, mobile: 'title' },
-    { key: 'qty', header: 'Quantity', cell: (r) => qty(r.quantity, r.unit), align: 'right', mobile: 'detail' },
+    {
+      key: 'qty',
+      header: 'Quantity',
+      cell: (r) => (
+        <span title={r.grossWeight != null ? `Weighbridge: ${kg(r.grossWeight)} − ${kg(r.tareWeight || 0)}` : undefined}>
+          {r.grossWeight != null && <Scale size={13} className="inline mr-1 text-slate-400 align-[-2px]" />}
+          {qty(r.quantity, r.unit)}
+        </span>
+      ),
+      align: 'right',
+      mobile: 'detail',
+    },
     { key: 'rate', header: 'Rate', cell: (r) => `${money(r.rate)}/${r.unit}`, align: 'right', mobile: 'hide' },
     { key: 'total', header: 'Total', cell: (r) => money(r.total), align: 'right', mobile: 'value' },
     { key: 'paid', header: T.paidShort, cell: (r) => money(r.paid), align: 'right', mobile: 'detail' },
@@ -90,6 +102,11 @@ export function TradesPage({ kind }: { kind: Kind }) {
                   { header: 'Bill No', value: (r) => r.billNo },
                   { header: T.party, value: (r) => r.partyName },
                   { header: 'Item', value: (r) => r.item || '' },
+                  { header: 'Lorry No', value: (r) => r.vehicleNo || '' },
+                  { header: 'Gross kg', value: (r) => r.grossWeight ?? '', type: 'number' },
+                  { header: 'Tare kg', value: (r) => r.tareWeight ?? '', type: 'number' },
+                  { header: 'Net kg', value: (r) => (r.grossWeight != null ? r.grossWeight - (r.tareWeight || 0) : ''), type: 'number' },
+                  { header: 'Slip No', value: (r) => r.slipNo || '' },
                   { header: 'Qty', value: (r) => r.quantity, type: 'number' },
                   { header: 'Unit', value: (r) => r.unit },
                   { header: 'Rate', value: (r) => r.rate, type: 'money' },
@@ -121,7 +138,7 @@ export function TradesPage({ kind }: { kind: Kind }) {
       <SectionCard>
         <Toolbar>
           <DateRangePicker value={range} onChange={setRange} />
-          <SearchBox value={q} onChange={setQ} placeholder={`Search ${T.party.toLowerCase()}, bill no, item, vehicle`} />
+          <SearchBox value={q} onChange={setQ} placeholder={`Search ${T.party.toLowerCase()}, bill no, item, lorry, slip no`} />
           <Segmented value={status} onChange={setStatus} options={[{ value: 'all', label: 'All' }, { value: 'due', label: 'Pending' }, { value: 'paid', label: 'Settled' }]} />
         </Toolbar>
         {!data ? (
@@ -185,12 +202,44 @@ export function TradeForm({ kind, trade, onClose }: { kind: Kind; trade: Trade |
     paid: trade ? String(trade.paid) : '',
     mode: (trade?.mode || 'cash') as PayMode,
     notes: trade?.notes || '',
+    grossWeight: trade?.grossWeight != null ? String(trade.grossWeight) : '',
+    tareWeight: trade?.tareWeight != null ? String(trade.tareWeight) : '',
+    slipNo: trade?.slipNo || '',
   })
+  // undefined = keep the saved photo, null = remove it, string = new photo
+  const [photo, setPhoto] = useState<string | null | undefined>(undefined)
+  const [viewPhoto, setViewPhoto] = useState<string | null>(null)
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
+  // Weighbridge: weights in kg; net weight fills the quantity in the bill's unit.
+  const weighed = f.grossWeight !== '' || f.tareWeight !== ''
+  const gross = Number(f.grossWeight) || 0
+  const tare = Number(f.tareWeight) || 0
+  const net = gross - tare
+  const weightError = !weighed ? '' : f.grossWeight === '' ? 'Enter the gross weight' : f.tareWeight === '' ? 'Enter the tare weight' : gross < tare ? 'Gross weight is less than tare weight. Check the slip.' : net === 0 ? 'Net weight is 0' : ''
+  const netQty = weighed && !weightError ? round2(f.unit === 'ton' ? net / 1000 : net) : 0
+  const quantity = weighed ? (weightError ? 0 : f.unit === 'ton' ? Math.round(net) / 1000 : net) : Number(f.quantity) || 0
+  const hasPhoto = photo === undefined ? !!trade?.hasPhoto : !!photo
+  const pickPhoto = async (file?: File) => {
+    if (!file) return
+    try {
+      setPhoto(await compressImage(file))
+      setViewPhoto(null)
+    } catch {
+      toast('Could not read that photo. Try another one.', 'error')
+    }
+  }
+  const showPhoto = async () => {
+    if (photo) return setViewPhoto(photo)
+    try {
+      setViewPhoto((await api<{ data: string }>(`/trades/${kind}/${trade!.id}/photo`)).data)
+    } catch (e) {
+      toast((e as Error).message, 'error')
+    }
+  }
   const parties = data?.parties.filter((p) => p.type === T.partyType) || []
   const items = [...new Set([...(data?.purchases || []), ...(data?.sales || [])].map((t) => t.item).filter(Boolean))] as string[]
-  const total = round2((Number(f.quantity) || 0) * (Number(f.rate) || 0))
+  const total = round2(quantity * (Number(f.rate) || 0))
   const paid = round2(Number(f.paid) || 0)
   const balance = round2(total - paid)
   const isNewParty = f.partyName.trim() && !parties.some((p) => p.name.toLowerCase() === f.partyName.trim().toLowerCase())
@@ -201,14 +250,30 @@ export function TradeForm({ kind, trade, onClose }: { kind: Kind; trade: Trade |
     setErr('')
     const name = f.partyName.trim()
     if (!name) return setErr(`${T.party} name is required`)
-    if (!(Number(f.quantity) > 0)) return setErr('Quantity must be more than 0')
+    if (weightError) return setErr(weightError)
+    if (!(quantity > 0)) return setErr('Quantity must be more than 0')
     if (!(Number(f.rate) > 0)) return setErr('Rate must be more than 0')
     if (paid < 0) return setErr(`${T.paid} cannot be negative`)
     if (paid > total + 0.004) return setErr(`${T.paid} cannot be more than the total (${money(total)})`)
     setBusy(true)
     try {
       // The server works out total and balance again, assigns the bill number and adds a new party if needed.
-      const body = { date: f.date, partyName: name, item: f.item.trim(), vehicleNo: f.vehicleNo.trim(), quantity: Number(f.quantity), unit: f.unit, rate: Number(f.rate), paid, mode: f.mode, notes: f.notes.trim() }
+      const body = {
+        date: f.date,
+        partyName: name,
+        item: f.item.trim(),
+        vehicleNo: f.vehicleNo.trim(),
+        quantity,
+        unit: f.unit,
+        rate: Number(f.rate),
+        paid,
+        mode: f.mode,
+        notes: f.notes.trim(),
+        grossWeight: weighed ? gross : null,
+        tareWeight: weighed ? tare : null,
+        slipNo: f.slipNo.trim(),
+        ...(photo !== undefined ? { slipPhoto: photo } : {}),
+      }
       const saved = await mutate(() => (trade?.id ? api<Trade>(`/trades/${kind}/${trade.id}`, { method: 'PUT', body }) : api<Trade>(`/trades/${kind}`, { body })))
       toast(trade?.id ? `${saved.billNo} updated` : `${T.title.slice(0, -1)} ${saved.billNo} saved`)
       onClose()
@@ -255,12 +320,70 @@ export function TradeForm({ kind, trade, onClose }: { kind: Kind; trade: Trade |
             ))}
           </datalist>
         </Field>
-        <Field label="Vehicle no" className="col-span-1 sm:col-span-3">
+        <Field label="Lorry no" className="col-span-1 sm:col-span-3">
           <input className="input uppercase" value={f.vehicleNo} onChange={set('vehicleNo')} placeholder="TN 00 AB 1234" />
         </Field>
-        <Field label="Quantity *" className="col-span-1 sm:col-span-2">
+        <fieldset className="col-span-2 sm:col-span-6 rounded-2xl border border-slate-200 bg-slate-50/60 p-3 sm:p-4">
+          <legend className="px-1.5 text-sm font-semibold text-slate-700 flex items-center gap-1.5">
+            <Scale size={15} className="text-brand-700" /> Weighbridge <span className="font-normal text-slate-500">(optional, weights in kg)</span>
+          </legend>
+          <div className="grid grid-cols-2 sm:grid-cols-6 gap-3">
+            <Field label="Gross weight (lorry + wood)" className="col-span-1 sm:col-span-2">
+              <input type="number" inputMode="decimal" step="1" min="0" className="input bg-white" value={f.grossWeight} onChange={set('grossWeight')} placeholder="e.g. 15000" />
+            </Field>
+            <Field label="Tare weight (empty lorry)" className="col-span-1 sm:col-span-2">
+              <input type="number" inputMode="decimal" step="1" min="0" className="input bg-white" value={f.tareWeight} onChange={set('tareWeight')} placeholder="e.g. 6000" />
+            </Field>
+            <Field label="Net weight (auto)" className="col-span-2 sm:col-span-2">
+              <div className={`input flex items-center justify-between gap-2 font-bold tabular-nums ${weightError && f.grossWeight !== '' && f.tareWeight !== '' ? 'bg-red-50 text-red-700 border-red-200' : 'bg-white text-slate-900'}`}>
+                <span>{weighed && f.grossWeight !== '' && f.tareWeight !== '' ? kg(net) : '—'}</span>
+                {netQty > 0 && f.unit === 'ton' && <span className="text-xs font-semibold text-slate-500">= {qty(Math.round(net) / 1000, 'ton')}</span>}
+              </div>
+            </Field>
+            {viewPhoto && hasPhoto && (
+              <div className="col-span-2 sm:col-span-6 relative">
+                <img src={viewPhoto} alt="Weighbridge slip" className="w-full max-h-[60dvh] object-contain rounded-xl border border-slate-200 bg-white" />
+                <button type="button" className="absolute top-2 right-2 icon-btn bg-white/90 shadow" onClick={() => setViewPhoto(null)} aria-label="Close photo">
+                  <X size={16} />
+                </button>
+              </div>
+            )}
+            {weightError && f.grossWeight !== '' && f.tareWeight !== '' && (
+              <div className="col-span-2 sm:col-span-6 flex items-center gap-2 text-sm font-medium text-red-700 bg-red-50 border border-red-200 rounded-xl px-3 py-2" role="alert">
+                <AlertTriangle size={16} /> {weightError}
+              </div>
+            )}
+            <Field label="Slip no" className="col-span-1 sm:col-span-2">
+              <input className="input bg-white" value={f.slipNo} onChange={set('slipNo')} placeholder="Optional" />
+            </Field>
+            <div className="col-span-1 sm:col-span-4">
+              <span className="label">Slip photo</span>
+              {hasPhoto ? (
+                <div className="flex items-center gap-2">
+                  {photo ? <img src={photo} alt="Weighbridge slip" className="size-10 rounded-lg object-cover border border-slate-200" /> : <ImageIcon size={18} className="text-slate-400" />}
+                  <button type="button" className="btn-secondary btn-sm" onClick={showPhoto}>
+                    View
+                  </button>
+                  <button type="button" className="icon-btn hover:text-red-600 hover:bg-red-50" onClick={() => (setPhoto(null), setViewPhoto(null))} title="Remove photo" aria-label="Remove photo">
+                    <X size={16} />
+                  </button>
+                </div>
+              ) : (
+                <label className="btn-secondary h-11 cursor-pointer w-full sm:w-auto">
+                  <Camera size={16} /> Add photo
+                  <input type="file" accept="image/*" capture="environment" className="sr-only" onChange={(e) => pickPhoto(e.target.files?.[0])} />
+                </label>
+              )}
+            </div>
+          </div>
+        </fieldset>
+        <Field label={weighed ? 'Quantity (from net weight)' : 'Quantity *'} className="col-span-1 sm:col-span-2">
           <div className="flex">
-            <input type="number" inputMode="decimal" step="0.001" min="0" className="input rounded-r-none" value={f.quantity} onChange={set('quantity')} placeholder="0" required />
+            {weighed ? (
+              <div className="input rounded-r-none flex items-center bg-slate-50 font-semibold tabular-nums">{quantity ? qty(quantity) : '—'}</div>
+            ) : (
+              <input type="number" inputMode="decimal" step="0.001" min="0" className="input rounded-r-none" value={f.quantity} onChange={set('quantity')} placeholder="0" required />
+            )}
             <select className="input w-20 rounded-l-none border-l-0 px-2" value={f.unit} onChange={set('unit')} aria-label="Unit">
               <option value="ton">ton</option>
               <option value="kg">kg</option>

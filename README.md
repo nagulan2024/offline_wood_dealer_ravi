@@ -24,12 +24,14 @@ On a phone, open the address shown in that window or in **Settings → Open on p
 | Module | What it does |
 | --- | --- |
 | Login | First-run setup creates the owner. Passwords are hashed (PBKDF2) on the server. Sessions expire after 30 minutes idle unless "keep me signed in" is ticked. |
-| Dashboard | Today and this month: sales, purchases, expenses, profit; 6-month chart; customer and supplier dues; recent activity; quick add. |
-| Purchases | Date, supplier, wood/item, vehicle, quantity in ton or kg, rate, **total = qty × rate**, amount paid, **balance = total − paid**, cash/bank/UPI. Pay later against a bill. Bill PDF. |
+| Dashboard | Cash balance (owner), wood in stock (tons bought − sold), customer and supplier outstanding; today and this month: sales, purchases, expenses, profit; 6-month chart; customer and supplier dues; recent activity; quick add. |
+| Purchases | Date, supplier, wood/item, lorry no, quantity in ton or kg, rate, **total = qty × rate**, amount paid, **balance = total − paid**, cash/bank/UPI. Pay later against a bill. Bill PDF. |
+| Weighbridge | Inside the purchase and sales forms: gross weight (lorry + wood) and tare weight (empty lorry) in kg, **net = gross − tare** fills the quantity in ton or kg, so total = net × rate. Warns and refuses when gross is less than tare. Optional slip number and slip photo (phone camera or file). |
 | Sales | Same as purchases for customers, with "Receive" for later payments and a printable sales bill. |
 | Income | Sales income pulled automatically from sales, daily and monthly, with chart. |
 | Outgoing payments | Lorry charges, labour charges and other expenses: date, paid to, amount, cash/bank/UPI, vehicle, note. |
 | Suppliers / Customers | Master lists with phone, address, opening balance, ledger and live outstanding. |
+| Cash & Capital (owner) | Opening capital with date, add or withdraw capital, and a cash book of every money movement with a running balance. **Cash balance = capital added − capital withdrawn − supplier payments + customer receipts − lorry − labour − other expenses**, also split by cash, bank and UPI. |
 | Reports | Daily accounts, monthly accounts, customer outstanding, supplier outstanding, profit and loss. |
 | Settings | Business details, change password, users and roles, backup and restore, phone access, sample data. |
 
@@ -38,7 +40,7 @@ Every list has date-range and name search filters, and exports to **PDF**, **Exc
 ### Roles (enforced by the server)
 
 * **Owner**: everything.
-* **Staff**: add and edit entries, see lists and reports. Cannot delete entries, see profit or the P&L report, manage users, change business details, or back up and restore.
+* **Staff**: add and edit entries, see lists and reports. Cannot delete entries, see profit, the P&L report, capital or the cash balance, manage users, change business details, or back up and restore.
 
 ## Data and backup
 

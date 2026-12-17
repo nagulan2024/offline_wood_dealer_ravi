@@ -93,8 +93,40 @@ export function openDb(file) {
       created_by TEXT NOT NULL DEFAULT ''
     );
     CREATE INDEX IF NOT EXISTS expenses_date ON expenses(date);
+
+    -- owner's money put into or taken out of the business; 'opening' is the starting capital
+    CREATE TABLE IF NOT EXISTS capital (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      date TEXT NOT NULL,
+      type TEXT NOT NULL CHECK (type IN ('opening','add','withdraw')),
+      amount REAL NOT NULL,
+      mode TEXT NOT NULL DEFAULT 'cash',
+      notes TEXT NOT NULL DEFAULT '',
+      created_at INTEGER NOT NULL,
+      created_by TEXT NOT NULL DEFAULT ''
+    );
+    CREATE INDEX IF NOT EXISTS capital_date ON capital(date);
+
+    -- weighbridge slip photos, kept apart so the main data stays small
+    CREATE TABLE IF NOT EXISTS trade_photos (
+      trade_id INTEGER PRIMARY KEY REFERENCES trades(id) ON DELETE CASCADE,
+      data TEXT NOT NULL
+    );
   `)
+  // Columns added after the first release: add them to older databases.
+  addColumns(db, 'trades', {
+    gross_weight: 'REAL',
+    tare_weight: 'REAL',
+    slip_no: "TEXT NOT NULL DEFAULT ''",
+  })
   return db
+}
+
+function addColumns(db, table, cols) {
+  const have = new Set(db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name))
+  for (const [name, type] of Object.entries(cols)) {
+    if (!have.has(name)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${type}`)
+  }
 }
 
 /** Runs fn inside a transaction; rolls back on error. */
@@ -130,6 +162,7 @@ export function nextBillNo(db, kind) {
 export const toUser = (u) => u && { id: u.id, username: u.username, fullName: u.full_name, role: u.role, active: !!u.active, createdAt: u.created_at }
 export const toParty = (p) => ({ id: p.id, type: p.type, name: p.name, phone: p.phone, address: p.address, openingBalance: p.opening_balance, notes: p.notes, createdAt: p.created_at })
 export const toExpense = (e) => ({ id: e.id, date: e.date, category: e.category, paidTo: e.paid_to, amount: e.amount, mode: e.mode, vehicleNo: e.vehicle_no, notes: e.notes, createdAt: e.created_at, createdBy: e.created_by })
+export const toCapital = (c) => ({ id: c.id, date: c.date, type: c.type, amount: c.amount, mode: c.mode, notes: c.notes, createdAt: c.created_at, createdBy: c.created_by })
 export const toTrade = (t, payments = []) => ({
   id: t.id,
   billNo: t.bill_no,
@@ -146,6 +179,10 @@ export const toTrade = (t, payments = []) => ({
   balance: t.balance,
   mode: t.mode,
   notes: t.notes,
+  grossWeight: t.gross_weight ?? undefined,
+  tareWeight: t.tare_weight ?? undefined,
+  slipNo: t.slip_no || undefined,
+  hasPhoto: !!t.has_photo,
   payments,
   createdAt: t.created_at,
   createdBy: t.created_by,

@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { ArrowDownLeft, ArrowUpRight, HandCoins, Plus, ShoppingCart, TrendingDown, TrendingUp, Truck, Wallet, Scale } from 'lucide-react'
-import { outstanding, sum, totalsFor, useAllData } from '../lib/data'
+import { ArrowDownLeft, ArrowUpRight, HandCoins, Landmark, Plus, ShoppingCart, TrendingDown, TrendingUp, Truck, Wallet, Scale, Warehouse } from 'lucide-react'
+import { cashBook, cashSummary, outstanding, stockTons, sum, totalsFor, useAllData } from '../lib/data'
 import { CATEGORY_LABELS, fmtDate, isoDate, money, rangeFor, shortMonth } from '../lib/format'
 import { useAuth } from '../lib/auth'
 import { StatCard } from '../components/ui'
@@ -29,6 +29,8 @@ export function Dashboard() {
       return { label: shortMonth(isoDate(s)), sales: x.sales, purchases: x.purchases, expenses: x.expenses }
     })
   }, [data])
+  const cash = useMemo(() => (data && isOwner ? cashSummary(cashBook(data)) : null), [data, isOwner])
+  const stock = useMemo(() => (data ? stockTons(data) : 0), [data])
   const recent = useMemo(() => {
     if (!data) return []
     return [
@@ -66,6 +68,27 @@ export function Dashboard() {
             <HandCoins size={16} /> Payment
           </button>
         </div>
+      </div>
+
+      <div className={`grid grid-cols-2 ${cash ? 'lg:grid-cols-4' : 'lg:grid-cols-3'} gap-3 sm:gap-4 mb-6`}>
+        {cash && (
+          <button onClick={() => nav('/cash')} className="text-left cursor-pointer rounded-2xl ring-brand-700/20 hover:ring-4 transition [&>*]:h-full">
+            <StatCard
+              label="Cash balance"
+              value={<span className={cash.balance < 0 ? 'text-red-600' : ''}>{money(cash.balance)}</span>}
+              sub={data.capital.length ? `Cash ${money(cash.byMode.cash)} · Bank ${money(cash.byMode.bank + cash.byMode.upi)}` : 'Enter opening capital'}
+              icon={<Landmark size={20} />}
+              tone="violet"
+            />
+          </button>
+        )}
+        <StatCard label="Wood in stock" value={<span className={stock < 0 ? 'text-red-600' : ''}>{`${stock.toLocaleString('en-IN', { maximumFractionDigits: 3 })} ton`}</span>} sub="Bought − sold" icon={<Warehouse size={20} />} tone="amber" />
+        <button onClick={() => nav('/reports?tab=customers')} className="text-left cursor-pointer rounded-2xl ring-brand-700/20 hover:ring-4 transition [&>*]:h-full">
+          <StatCard label="Customer outstanding" value={<span className="text-red-600">{money(custDue)}</span>} sub={`${cust.length} customers owe you`} icon={<ArrowDownLeft size={20} />} tone="red" />
+        </button>
+        <button onClick={() => nav('/reports?tab=suppliers')} className="text-left cursor-pointer rounded-2xl ring-brand-700/20 hover:ring-4 transition [&>*]:h-full">
+          <StatCard label="Supplier outstanding" value={<span className="text-amber-700">{money(suppDue)}</span>} sub={`You owe ${supp.length} suppliers`} icon={<ArrowUpRight size={20} />} tone="amber" />
+        </button>
       </div>
 
       <h2 className="text-xs font-bold uppercase tracking-widest text-slate-400 mb-2">Today</h2>

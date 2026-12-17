@@ -1,6 +1,6 @@
 import type { Trade } from './db'
 import { getBusiness } from './store'
-import { amount, fmtDate, qty } from './format'
+import { amount, fmtDate, kg, qty } from './format'
 
 /** Single bill / voucher as a PDF, for a sale (invoice) or purchase (voucher). */
 export async function billPDF(t: Trade, kind: 'sales' | 'purchases', mode: 'download' | 'print' = 'download') {
@@ -20,9 +20,18 @@ export async function billPDF(t: Trade, kind: 'sales' | 'purchases', mode: 'down
   doc.setFontSize(9).setTextColor(100).text(kind === 'sales' ? 'Bill to' : 'Supplier', 28, 128)
   doc.setFontSize(11).setTextColor(20).setFont('helvetica', 'bold').text(t.partyName, 28, 143)
   doc.setFont('helvetica', 'normal')
-  if (t.vehicleNo) doc.setFontSize(9).text(`Vehicle: ${t.vehicleNo}`, w - 28, 143, { align: 'right' })
+  if (t.vehicleNo) doc.setFontSize(9).text(`Lorry: ${t.vehicleNo}`, w - 28, 143, { align: 'right' })
+  let startY = 160
+  if (t.grossWeight != null) {
+    // Weighbridge line: gross - tare = net
+    const tare = t.tareWeight || 0
+    doc.setFontSize(8.5).setTextColor(90)
+    doc.text(`Weighbridge${t.slipNo ? ` slip ${t.slipNo}` : ''}: gross ${kg(t.grossWeight)} - tare ${kg(tare)} = net ${kg(t.grossWeight - tare)}`, 28, 160)
+    doc.setTextColor(20)
+    startY = 172
+  }
   autoTable(doc, {
-    startY: 160,
+    startY,
     head: [['Item', 'Quantity', 'Rate (Rs)', 'Amount (Rs)']],
     body: [[t.item || 'Wood', qty(t.quantity, t.unit), `${amount(t.rate)} / ${t.unit}`, amount(t.total)]],
     styles: { fontSize: 9, cellPadding: 6 },

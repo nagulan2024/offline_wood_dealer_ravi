@@ -15,12 +15,17 @@ export function loadSampleData(db, username) {
   const sIds = suppliers.map((n) => Number(addParty.run('supplier', n, phone(98), 'Tamil Nadu', Date.now()).lastInsertRowid))
   const cIds = customers.map((n) => Number(addParty.run('customer', n, phone(94), 'Tamil Nadu', Date.now()).lastInsertRowid))
   const addTrade = db.prepare(
-    `INSERT INTO trades (kind, bill_no, date, party_id, item, vehicle_no, quantity, unit, rate, total, paid, balance, mode, notes, created_at, created_by)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?)`,
+    `INSERT INTO trades (kind, bill_no, date, party_id, item, vehicle_no, quantity, unit, rate, total, paid, balance, mode, notes, gross_weight, tare_weight, slip_no, created_at, created_by)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?)`,
   )
   const addPay = db.prepare('INSERT INTO trade_payments (trade_id, date, amount, mode) VALUES (?, ?, ?, ?)')
   const addExp = db.prepare('INSERT INTO expenses (date, category, paid_to, amount, mode, notes, created_at, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+  const addCapital = db.prepare('INSERT INTO capital (date, type, amount, mode, notes, created_at, created_by) VALUES (?, ?, ?, ?, ?, ?, ?)')
   const now = new Date()
+  const start = new Date(now)
+  start.setDate(start.getDate() - 121)
+  addCapital.run(iso(start), 'opening', 1000000, 'bank', 'Starting capital', start.getTime(), username)
+  let slip = 1000
   for (let back = 120; back >= 0; back--) {
     const day = new Date(now)
     day.setDate(day.getDate() - back)
@@ -30,7 +35,11 @@ export function loadSampleData(db, username) {
       const ids = kind === 'sales' ? cIds : sIds
       const item = pick(items)
       const unit = Math.random() < 0.85 ? 'ton' : 'kg'
-      const quantity = unit === 'ton' ? round2(5 + Math.random() * 15) : Math.round(800 + Math.random() * 3000)
+      // Most loads are weighed at the weighbridge: net = gross - tare, in kg.
+      const weighed = unit === 'ton' && Math.random() < 0.8
+      const tare = weighed ? 5000 + Math.round(Math.random() * 40) * 100 : null
+      const net = weighed ? 5000 + Math.round(Math.random() * 150) * 100 : null
+      const quantity = weighed ? net / 1000 : unit === 'ton' ? round2(5 + Math.random() * 15) : Math.round(800 + Math.random() * 3000)
       const base = item === 'Teak' ? 9000 : 2600
       const perTon = kind === 'sales' ? base * (1.18 + Math.random() * 0.12) : base
       const rate = round2(unit === 'ton' ? Math.round(perTon / 10) * 10 : perTon / 1000)
@@ -38,15 +47,18 @@ export function loadSampleData(db, username) {
       const paid = back > 20 && Math.random() < 0.75 ? total : round2(total * pick([0, 0.25, 0.5, 0.75, 1]))
       const mode = pick(modes)
       const vehicle = `TN ${30 + Math.floor(Math.random() * 60)} ${pick(['AB', 'BC', 'CD', 'K', 'M'])} ${1000 + Math.floor(Math.random() * 8999)}`
-      const r = addTrade.run(kind, nextBillNo(db, kind), date, pick(ids), item, vehicle, quantity, unit, rate, total, paid, round2(total - paid), mode, day.getTime(), username)
+      const r = addTrade.run(kind, nextBillNo(db, kind), date, pick(ids), item, vehicle, quantity, unit, rate, total, paid, round2(total - paid), mode, weighed ? tare + net : null, tare, weighed ? `WB-${++slip}` : '', day.getTime(), username)
       if (paid) addPay.run(Number(r.lastInsertRowid), date, paid, mode)
     }
+    // A dealer buys a little more than they sell, so there is wood in stock.
     if (Math.random() < 0.6) trade('purchases')
+    if (Math.random() < 0.5) trade('purchases')
     if (Math.random() < 0.7) trade('sales')
     if (Math.random() < 0.3) trade('sales')
     const exp = (cat, to, amt, note) => addExp.run(date, cat, to, amt, pick(modes), note, day.getTime(), username)
     if (Math.random() < 0.5) exp('lorry', pick(['Senthil Transport', 'Mani Lorry Service', 'KPR Logistics']), Math.round(2500 + Math.random() * 4000), 'Load transport')
     if (Math.random() < 0.6) exp('labour', pick(['Loading team - Raju', 'Cutting crew - Anbu', 'Daily labour']), Math.round(1200 + Math.random() * 2500), `${3 + Math.floor(Math.random() * 6)} workers`)
+    if (day.getDate() === 1) addCapital.run(date, 'withdraw', 50000, 'bank', 'Owner drawings', day.getTime(), username)
     if (Math.random() < 0.08) exp('other', pick(['Diesel', 'Weighbridge', 'Tea & snacks']), Math.round(200 + Math.random() * 1500), '')
   }
 }

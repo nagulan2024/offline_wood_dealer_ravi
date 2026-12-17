@@ -89,3 +89,73 @@ test('sample data loads into an empty database', async () => {
   const all = (await call('/data', { token: t })).data
   assert.ok(all.sales.length > 20 && all.purchases.length > 20 && all.expenses.length > 20)
 })
+
+test('weighbridge: net weight fills quantity and total = net x rate', async () => {
+  const t = (await call('/login', { body: { username: 'ravi', password: 'secret123' } })).data.token
+  // 15,000 kg - 6,000 kg = 9,000 kg = 9 ton; at Rs 5,000 per ton = Rs 45,000
+  const r = await call('/trades/purchases', { token: t, body: { date: '2026-12-03', partyName: 'Weigh Test', quantity: 1, unit: 'ton', rate: 5000, grossWeight: 15000, tareWeight: 6000, slipNo: 'WB-77', vehicleNo: 'tn 01 ab 1234' } })
+  assert.equal(r.status, 200)
+  assert.equal(r.data.quantity, 9)
+  assert.equal(r.data.total, 45000)
+  assert.equal(r.data.grossWeight, 15000)
+  assert.equal(r.data.tareWeight, 6000)
+  assert.equal(r.data.slipNo, 'WB-77')
+  assert.equal(r.data.vehicleNo, 'TN 01 AB 1234')
+  assert.equal(r.data.hasPhoto, false)
+  // Same load in kg
+  const kg = await call('/trades/sales', { token: t, body: { date: '2026-12-03', partyName: 'Kg Buyer', unit: 'kg', rate: 6, grossWeight: 15000, tareWeight: 6000 } })
+  assert.equal(kg.data.quantity, 9000)
+  assert.equal(kg.data.total, 54000)
+  // Gross less than tare is refused
+  const bad = await call('/trades/purchases', { token: t, body: { date: '2026-12-03', partyName: 'Weigh Test', unit: 'ton', rate: 5000, grossWeight: 6000, tareWeight: 15000 } })
+  assert.equal(bad.status, 400)
+  assert.match(bad.data.error, /less than tare/)
+  // Photo: add, read back, remove
+  const photo = 'data:image/jpeg;base64,/9j/4AAQSkZJRg=='
+  const withPhoto = await call(`/trades/purchases/${r.data.id}`, { token: t, method: 'PUT', body: { ...r.data, slipPhoto: photo } })
+  assert.equal(withPhoto.status, 200)
+  assert.equal(withPhoto.data.hasPhoto, true)
+  assert.equal((await call(`/trades/purchases/${r.data.id}/photo`, { token: t })).data.data, photo)
+  const kept = await call(`/trades/purchases/${r.data.id}`, { token: t, method: 'PUT', body: { ...r.data, notes: 'edited' } })
+  assert.equal(kept.data.hasPhoto, true)
+  const removed = await call(`/trades/purchases/${r.data.id}`, { token: t, method: 'PUT', body: { ...r.data, slipPhoto: null } })
+  assert.equal(removed.data.hasPhoto, false)
+  assert.equal((await call('/trades/purchases/1/photo', { token: t, body: undefined })).status, 404)
+  assert.equal((await call(`/trades/purchases/${r.data.id}`, { token: t, method: 'PUT', body: { ...r.data, slipPhoto: 'javascript:alert(1)' } })).status, 400)
+})
+
+test('capital: owner only, one opening entry, hidden from staff', async () => {
+  const t = (await call('/login', { body: { username: 'ravi', password: 'secret123' } })).data.token
+  await call('/wipe', { token: t, body: {} })
+  const open = await call('/capital', { token: t, body: { date: '2026-12-01', type: 'opening', amount: 1000000, mode: 'bank' } })
+  assert.equal(open.status, 200)
+  assert.equal((await call('/capital', { token: t, body: { date: '2026-12-02', type: 'opening', amount: 5 } })).status, 400)
+  assert.equal((await call('/capital', { token: t, body: { date: '2026-12-02', type: 'withdraw', amount: 20000 } })).status, 200)
+  assert.equal((await call(`/capital/${open.data.id}`, { token: t, method: 'PUT', body: { ...open.data, amount: 900000 } })).data.amount, 900000)
+  assert.equal((await call('/data', { token: t })).data.capital.length, 2)
+  const staff = (await call('/login', { body: { username: 'staff1', password: 'staff123' } })).data.token
+  assert.equal((await call('/data', { token: staff })).data.capital.length, 0)
+  assert.equal((await call('/capital', { token: staff, body: { date: '2026-12-02', type: 'add', amount: 1 } })).status, 403)
+  const backup = (await call('/backup', { token: t })).data
+  assert.equal(backup.capital.length, 2)
+  await call('/wipe', { token: t, body: {} })
+  assert.equal((await call('/data', { token: t })).data.capital.length, 0)
+  assert.equal((await call('/restore', { token: t, body: backup })).status, 200)
+  const t2 = (await call('/login', { body: { username: 'ravi', password: 'secret123' } })).data.token
+  assert.equal((await call('/data', { token: t2 })).data.capital.length, 2)
+})
+
+test('older databases get the new weighbridge columns', async () => {
+  const { DatabaseSync } = await import('node:sqlite')
+  const fs = await import('node:fs')
+  const os = await import('node:os')
+  const path = await import('node:path')
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'wd-')), 'old.db')
+  const old = new DatabaseSync(file)
+  old.exec(`CREATE TABLE trades (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, bill_no TEXT NOT NULL, date TEXT NOT NULL, party_id INTEGER NOT NULL, item TEXT NOT NULL DEFAULT '', vehicle_no TEXT NOT NULL DEFAULT '', quantity REAL NOT NULL, unit TEXT NOT NULL, rate REAL NOT NULL, total REAL NOT NULL, paid REAL NOT NULL DEFAULT 0, balance REAL NOT NULL, mode TEXT NOT NULL DEFAULT 'cash', notes TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL, created_by TEXT NOT NULL DEFAULT '', updated_at INTEGER)`)
+  old.close()
+  const db = openDb(file)
+  const cols = db.prepare('PRAGMA table_info(trades)').all().map((c) => c.name)
+  assert.ok(cols.includes('gross_weight') && cols.includes('tare_weight') && cols.includes('slip_no'))
+  db.close()
+})

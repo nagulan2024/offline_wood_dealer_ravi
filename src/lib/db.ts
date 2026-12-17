@@ -5,6 +5,7 @@ export type Unit = 'ton' | 'kg'
 export type PayMode = 'cash' | 'bank' | 'upi'
 export type PartyType = 'supplier' | 'customer'
 export type ExpenseCategory = 'lorry' | 'labour' | 'other'
+export type CapitalType = 'opening' | 'add' | 'withdraw'
 
 export interface User {
   id?: number
@@ -50,6 +51,11 @@ export interface Trade {
   balance: number
   mode: PayMode
   notes?: string
+  /** Weighbridge: gross (lorry + wood) and tare (empty lorry), both in kg. Net = gross − tare. */
+  grossWeight?: number
+  tareWeight?: number
+  slipNo?: string
+  hasPhoto?: boolean
   payments: PaymentEntry[]
   createdAt: number
   createdBy: string
@@ -64,6 +70,18 @@ export interface Expense {
   amount: number
   mode: PayMode
   vehicleNo?: string
+  notes?: string
+  createdAt: number
+  createdBy: string
+}
+
+/** Owner's money put into (opening, add) or taken out of (withdraw) the business. */
+export interface CapitalEntry {
+  id?: number
+  date: string
+  type: CapitalType
+  amount: number
+  mode: PayMode
   notes?: string
   createdAt: number
   createdBy: string

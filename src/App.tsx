@@ -11,6 +11,7 @@ import { IncomePage } from './pages/Income'
 import { PaymentsPage } from './pages/Payments'
 import { ReportsPage } from './pages/Reports'
 import { SettingsPage } from './pages/Settings'
+import { CashPage } from './pages/Cash'
 
 function Gate({ children }: { children: ReactNode }) {
   const { user, loading, needsSetup, serverDown, retry } = useAuth()
@@ -53,6 +54,7 @@ export default function App() {
                 <Route path="payments" element={<PaymentsPage />} />
                 <Route path="suppliers" element={<PartiesPage type="supplier" />} />
                 <Route path="customers" element={<PartiesPage type="customer" />} />
+                <Route path="cash" element={<CashPage />} />
                 <Route path="reports" element={<ReportsPage />} />
                 <Route path="settings" element={<SettingsPage />} />
                 <Route path="*" element={<Navigate to="/" replace />} />
