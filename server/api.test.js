@@ -4,6 +4,27 @@ import { openDb } from './db.js'
 import { createApp } from './app.js'
 
 let server, base, owner
+
+/** Reads an .xlsx the way the browser does before a restore: { sheetName: rows of plain values }. */
+async function readSheets(buf) {
+  const ExcelJS = (await import('exceljs')).default
+  const wb = new ExcelJS.Workbook()
+  await wb.xlsx.load(buf)
+  const out = {}
+  wb.eachSheet((ws) => {
+    const rows = []
+    ws.eachRow({ includeEmpty: true }, (row, n) => {
+      const vals = []
+      row.eachCell({ includeEmpty: true }, (cell, c) => {
+        const v = cell.value
+        vals[c - 1] = v && typeof v === 'object' ? (v.richText ? v.richText.map((x) => x.text).join('') : (v.result ?? v.text ?? String(v))) : v
+      })
+      rows[n - 1] = vals
+    })
+    out[ws.name] = rows
+  })
+  return out
+}
 const call = async (path, { token, method, body } = {}) => {
   const res = await fetch(base + path, {
     method: method || (body ? 'POST' : 'GET'),
@@ -71,7 +92,7 @@ test('staff can add entries but cannot delete, manage users or back up', async (
 })
 
 test('backup and restore round trip', async () => {
-  const backup = (await call('/backup', { token: owner })).data
+  const backup = (await call('/backup?format=json', { token: owner })).data
   assert.equal(backup.format, 'sqlite')
   await call('/wipe', { token: owner, body: {} })
   assert.equal((await call('/data', { token: owner })).data.sales.length, 0)
@@ -88,4 +109,156 @@ test('sample data loads into an empty database', async () => {
   assert.equal((await call('/sample', { token: t, body: {} })).status, 200)
   const all = (await call('/data', { token: t })).data
   assert.ok(all.sales.length > 20 && all.purchases.length > 20 && all.expenses.length > 20)
+})
+
+test('weighbridge: net weight fills quantity and total = net x rate', async () => {
+  const t = (await call('/login', { body: { username: 'ravi', password: 'secret123' } })).data.token
+  // 15,000 kg - 6,000 kg = 9,000 kg = 9 ton; at Rs 5,000 per ton = Rs 45,000
+  const r = await call('/trades/purchases', { token: t, body: { date: '2026-12-03', partyName: 'Weigh Test', quantity: 1, unit: 'ton', rate: 5000, grossWeight: 15000, tareWeight: 6000, slipNo: 'WB-77', vehicleNo: 'tn 01 ab 1234' } })
+  assert.equal(r.status, 200)
+  assert.equal(r.data.quantity, 9)
+  assert.equal(r.data.total, 45000)
+  assert.equal(r.data.grossWeight, 15000)
+  assert.equal(r.data.tareWeight, 6000)
+  assert.equal(r.data.slipNo, 'WB-77')
+  assert.equal(r.data.vehicleNo, 'TN 01 AB 1234')
+  assert.equal(r.data.hasPhoto, false)
+  // Same load in kg
+  const kg = await call('/trades/sales', { token: t, body: { date: '2026-12-03', partyName: 'Kg Buyer', unit: 'kg', rate: 6, grossWeight: 15000, tareWeight: 6000 } })
+  assert.equal(kg.data.quantity, 9000)
+  assert.equal(kg.data.total, 54000)
+  // Gross less than tare is refused
+  const bad = await call('/trades/purchases', { token: t, body: { date: '2026-12-03', partyName: 'Weigh Test', unit: 'ton', rate: 5000, grossWeight: 6000, tareWeight: 15000 } })
+  assert.equal(bad.status, 400)
+  assert.match(bad.data.error, /less than tare/)
+  // Photo: add, read back, remove
+  const photo = 'data:image/jpeg;base64,/9j/4AAQSkZJRg=='
+  const withPhoto = await call(`/trades/purchases/${r.data.id}`, { token: t, method: 'PUT', body: { ...r.data, slipPhoto: photo } })
+  assert.equal(withPhoto.status, 200)
+  assert.equal(withPhoto.data.hasPhoto, true)
+  assert.equal((await call(`/trades/purchases/${r.data.id}/photo`, { token: t })).data.data, photo)
+  const kept = await call(`/trades/purchases/${r.data.id}`, { token: t, method: 'PUT', body: { ...r.data, notes: 'edited' } })
+  assert.equal(kept.data.hasPhoto, true)
+  const removed = await call(`/trades/purchases/${r.data.id}`, { token: t, method: 'PUT', body: { ...r.data, slipPhoto: null } })
+  assert.equal(removed.data.hasPhoto, false)
+  assert.equal((await call('/trades/purchases/1/photo', { token: t, body: undefined })).status, 404)
+  assert.equal((await call(`/trades/purchases/${r.data.id}`, { token: t, method: 'PUT', body: { ...r.data, slipPhoto: 'javascript:alert(1)' } })).status, 400)
+})
+
+test('capital: owner only, one opening entry, hidden from staff', async () => {
+  const t = (await call('/login', { body: { username: 'ravi', password: 'secret123' } })).data.token
+  await call('/wipe', { token: t, body: {} })
+  const open = await call('/capital', { token: t, body: { date: '2026-12-01', type: 'opening', amount: 1000000, mode: 'bank' } })
+  assert.equal(open.status, 200)
+  assert.equal((await call('/capital', { token: t, body: { date: '2026-12-02', type: 'opening', amount: 5 } })).status, 400)
+  assert.equal((await call('/capital', { token: t, body: { date: '2026-12-02', type: 'withdraw', amount: 20000 } })).status, 200)
+  assert.equal((await call(`/capital/${open.data.id}`, { token: t, method: 'PUT', body: { ...open.data, amount: 900000 } })).data.amount, 900000)
+  assert.equal((await call('/data', { token: t })).data.capital.length, 2)
+  const staff = (await call('/login', { body: { username: 'staff1', password: 'staff123' } })).data.token
+  assert.equal((await call('/data', { token: staff })).data.capital.length, 0)
+  assert.equal((await call('/capital', { token: staff, body: { date: '2026-12-02', type: 'add', amount: 1 } })).status, 403)
+  const backup = (await call('/backup?format=json', { token: t })).data
+  assert.equal(backup.capital.length, 2)
+  await call('/wipe', { token: t, body: {} })
+  assert.equal((await call('/data', { token: t })).data.capital.length, 0)
+  assert.equal((await call('/restore', { token: t, body: backup })).status, 200)
+  const t2 = (await call('/login', { body: { username: 'ravi', password: 'secret123' } })).data.token
+  assert.equal((await call('/data', { token: t2 })).data.capital.length, 2)
+})
+
+test('older databases get the new weighbridge columns', async () => {
+  const { DatabaseSync } = await import('node:sqlite')
+  const fs = await import('node:fs')
+  const os = await import('node:os')
+  const path = await import('node:path')
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'wd-')), 'old.db')
+  const old = new DatabaseSync(file)
+  old.exec(`CREATE TABLE trades (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, bill_no TEXT NOT NULL, date TEXT NOT NULL, party_id INTEGER NOT NULL, item TEXT NOT NULL DEFAULT '', vehicle_no TEXT NOT NULL DEFAULT '', quantity REAL NOT NULL, unit TEXT NOT NULL, rate REAL NOT NULL, total REAL NOT NULL, paid REAL NOT NULL DEFAULT 0, balance REAL NOT NULL, mode TEXT NOT NULL DEFAULT 'cash', notes TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL, created_by TEXT NOT NULL DEFAULT '', updated_at INTEGER)`)
+  old.close()
+  const db = openDb(file)
+  const cols = db.prepare('PRAGMA table_info(trades)').all().map((c) => c.name)
+  assert.ok(cols.includes('gross_weight') && cols.includes('tare_weight') && cols.includes('slip_no'))
+  db.close()
+})
+
+test('bank accounts: saved by the owner, named on bank and UPI entries', async () => {
+  const t = (await call('/login', { body: { username: 'ravi', password: 'secret123' } })).data.token
+  const staff = (await call('/login', { body: { username: 'staff1', password: 'staff123' } })).data.token
+  assert.equal((await call('/bank-accounts', { token: staff, body: { bankName: 'SBI' } })).status, 403)
+  assert.equal((await call('/bank-accounts', { token: t, body: { bankName: 'SBI', ifsc: 'bad' } })).status, 400)
+  const sbi = await call('/bank-accounts', { token: t, body: { bank: 'sbi', bankName: 'State Bank of India', accountNo: '3012 3456 789', ifsc: 'sbin0001234', branch: 'Salem', upiId: 'ravi@sbi' } })
+  assert.equal(sbi.status, 200)
+  assert.equal(sbi.data.ifsc, 'SBIN0001234')
+  assert.equal(sbi.data.accountNo, '30123456789')
+  const id = sbi.data.id
+  const sale = await call('/trades/sales', { token: t, body: { date: '2026-12-05', partyName: 'Bank Buyer', quantity: 1, unit: 'ton', rate: 1000, paid: 400, mode: 'bank', bankAccountId: id } })
+  assert.equal(sale.data.bankAccountId, id)
+  assert.equal(sale.data.payments[0].bankAccountId, id)
+  const pay = await call(`/trades/sales/${sale.data.id}/payments`, { token: staff, body: { date: '2026-12-06', amount: 600, mode: 'upi', bankAccountId: id } })
+  assert.equal(pay.data.payments[1].bankAccountId, id)
+  // Cash ignores the account
+  const e = await call('/expenses', { token: t, body: { date: '2026-12-05', category: 'labour', paidTo: 'Crew', amount: 100, mode: 'cash', bankAccountId: id } })
+  assert.equal(e.data.bankAccountId, undefined)
+  const c = await call('/capital', { token: t, body: { date: '2026-12-05', type: 'add', amount: 5000, mode: 'bank', bankAccountId: id } })
+  assert.equal(c.data.bankAccountId, id)
+  assert.equal((await call('/expenses', { token: t, body: { date: '2026-12-05', category: 'lorry', paidTo: 'X', amount: 1, mode: 'bank', bankAccountId: 9999 } })).status, 400)
+  // In use: cannot delete; staff still see the account list to pick from
+  assert.equal((await call(`/bank-accounts/${id}`, { token: t, method: 'DELETE' })).status, 400)
+  assert.equal((await call('/data', { token: staff })).data.bankAccounts[0].bankName, 'State Bank of India')
+  const backup = (await call('/backup?format=json', { token: t })).data
+  assert.equal(backup.bank_accounts.length, 1)
+})
+
+test('automatic backup: schedule, folder, keeps the last copies', async () => {
+  const fs = await import('node:fs')
+  const os = await import('node:os')
+  const path = await import('node:path')
+  const t = (await call('/login', { body: { username: 'ravi', password: 'secret123' } })).data.token
+  const staff = (await call('/login', { body: { username: 'staff1', password: 'staff123' } })).data.token
+  assert.equal((await call('/auto-backup', { token: staff })).status, 403)
+  assert.equal((await call('/auto-backup', { token: t })).data.every, 'off')
+  assert.equal((await call('/auto-backup', { token: t, method: 'PUT', body: { every: 'weekly', folder: 'relative/path', keep: 3 } })).status, 400)
+  const folder = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'wd-auto-')), 'pen drive', 'WoodBackup')
+  const set = await call('/auto-backup', { token: t, method: 'PUT', body: { every: 'weekly', folder, keep: 2 } })
+  assert.equal(set.status, 200)
+  assert.equal(set.data.every, 'weekly')
+  // Someone else's file in the folder is never removed
+  fs.writeFileSync(path.join(folder, 'my-notes.txt'), 'keep me')
+  for (let i = 0; i < 3; i++) {
+    const r = await call('/auto-backup/run', { token: t, body: {} })
+    assert.equal(r.status, 200)
+    await new Promise((res) => setTimeout(res, 1100)) // file names carry the second
+  }
+  const files = fs.readdirSync(folder).sort()
+  assert.equal(files.filter((f) => f.startsWith('wood-dealer-auto-backup-')).length, 2)
+  assert.ok(files.includes('my-notes.txt'))
+  const s = (await call('/auto-backup', { token: t })).data
+  assert.ok(s.last.at > 0 && s.nextAt - s.last.at === 7 * 24 * 60 * 60 * 1000)
+  // The file is a normal backup that restores
+  assert.ok(s.last.file.endsWith('.xlsx'))
+  const sheets = await readSheets(fs.readFileSync(s.last.file))
+  assert.equal((await call('/restore', { token: t, body: { format: 'sheets', sheets } })).status, 200)
+  const t2 = (await call('/login', { body: { username: 'ravi', password: 'secret123' } })).data.token
+  assert.equal((await call('/auto-backup', { token: t2 })).data.folder, folder)
+})
+
+test('Excel backup: opens as a workbook and restores everything, photos included', async () => {
+  const t = (await call('/login', { body: { username: 'ravi', password: 'secret123' } })).data.token
+  await call('/wipe', { token: t, body: {} })
+  await call('/sample', { token: t, body: {} })
+  const p = (await call('/data', { token: t })).data.purchases[0]
+  const bigPhoto = 'data:image/jpeg;base64,' + 'A'.repeat(70000) + '=='
+  await call(`/trades/purchases/${p.id}`, { token: t, method: 'PUT', body: { ...p, slipPhoto: bigPhoto } })
+  const before = (await call('/data', { token: t })).data
+  const res = await fetch(base + '/backup', { headers: { Authorization: `Bearer ${t}` } })
+  assert.match(res.headers.get('content-type'), /spreadsheetml/)
+  const sheets = await readSheets(Buffer.from(await res.arrayBuffer()))
+  assert.ok(sheets['Read me'] && sheets['Purchases & sales'] && sheets['Slip photos'])
+  await call('/wipe', { token: t, body: {} })
+  assert.equal((await call('/restore', { token: t, body: { format: 'sheets', sheets: { ...sheets, 'Read me': [['x', 'y']] } } })).status, 400)
+  assert.equal((await call('/restore', { token: t, body: { format: 'sheets', sheets } })).status, 200)
+  const t2 = (await call('/login', { body: { username: 'ravi', password: 'secret123' } })).data.token
+  const after = (await call('/data', { token: t2 })).data
+  assert.deepEqual(after, before)
+  assert.equal((await call(`/trades/purchases/${p.id}/photo`, { token: t2 })).data.data, bigPhoto)
 })
