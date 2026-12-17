@@ -3,8 +3,8 @@ import express from 'express'
 import { getSetting, nextBillNo, setSetting, toBankAccount, toCapital, toExpense, toParty, toTrade, toUser, tx } from './db.js'
 import { authenticate, createSession, hashPassword, ownerOnly, verifyPassword } from './auth.js'
 import { loadSampleData } from './sample.js'
+import { APP, buildBackup, checkFolder, runBackup, SCHEDULES, status as autoStatus, TABLES } from './autobackup.js'
 
-const APP = 'wood-dealer-manager'
 const KINDS = ['purchases', 'sales']
 const MODES = ['cash', 'bank', 'upi']
 const CATEGORIES = ['lorry', 'labour', 'other']
@@ -460,7 +460,6 @@ export function createApp(db, { dbFile = '' } = {}) {
   })
 
   /* ---------- backup, restore, sample data (owner) ---------- */
-  const TABLES = ['users', 'settings', 'bank_accounts', 'parties', 'trades', 'trade_payments', 'expenses', 'capital', 'trade_photos']
   app.get('/api/meta', ownerOnly, (_req, res) => {
     const n = (sql) => q(sql).get().n
     res.json({
@@ -477,15 +476,41 @@ export function createApp(db, { dbFile = '' } = {}) {
 
   app.get('/api/backup', ownerOnly, (_req, res) => {
     setSetting(db, 'lastBackup', Date.now())
-    const out = { app: APP, version: 3, format: 'sqlite', exportedAt: new Date().toISOString() }
-    for (const t of TABLES) out[t] = q(`SELECT * FROM ${t}`).all()
+    const out = buildBackup(db)
     res.setHeader('Content-Disposition', `attachment; filename="wood-dealer-backup-${today()}.json"`)
     res.json(out)
+  })
+
+  /* ---------- automatic backup (owner) ---------- */
+  app.get('/api/auto-backup', ownerOnly, (_req, res) => res.json(autoStatus(db, dbFile)))
+  app.put('/api/auto-backup', ownerOnly, (req, res) => {
+    const b = req.body || {}
+    if (!(b.every in SCHEDULES)) bad('Choose how often to back up')
+    const keep = Number(b.keep)
+    if (!Number.isInteger(keep) || keep < 1 || keep > 365) bad('Keep between 1 and 365 copies')
+    const folder = str(b.folder, 400)
+    try {
+      if (b.every !== 'off') checkFolder(folder)
+    } catch (e) {
+      bad(e.message)
+    }
+    setSetting(db, 'autoBackup', { every: b.every, folder, keep })
+    res.json(autoStatus(db, dbFile))
+  })
+  app.post('/api/auto-backup/run', ownerOnly, (_req, res) => {
+    try {
+      runBackup(db, dbFile, 'manual')
+    } catch (e) {
+      bad(e.message)
+    }
+    res.json(autoStatus(db, dbFile))
   })
 
   app.post('/api/restore', ownerOnly, (req, res) => {
     const data = req.body || {}
     if (data.app !== APP || data.format !== 'sqlite' || !Array.isArray(data.users) || !data.users.length) bad('This file is not a Wood Dealer backup')
+    // This computer's automatic backup setup stays as it is; it is not taken from the file.
+    const keepLocal = ['autoBackup', 'autoBackupLast'].map((k) => [k, getSetting(db, k, null)])
     tx(db, () => {
       for (const t of [...TABLES].reverse()) q(`DELETE FROM ${t}`).run()
       q('DELETE FROM sessions').run()
@@ -496,6 +521,8 @@ export function createApp(db, { dbFile = '' } = {}) {
           q(`INSERT INTO ${t} (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`).run(...cols.map((c) => row[c]))
         }
       }
+      q("DELETE FROM settings WHERE key IN ('autoBackup', 'autoBackupLast')").run()
+      for (const [k, v] of keepLocal) if (v) setSetting(db, k, v)
     })
     res.json({ ok: true, exportedAt: data.exportedAt })
   })

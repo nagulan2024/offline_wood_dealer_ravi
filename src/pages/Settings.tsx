@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { Building2, DatabaseBackup, Download, FileSpreadsheet, FileText, KeyRound, Printer, MonitorSmartphone, Plus, Trash2, Upload, UserCog, Sparkles } from 'lucide-react'
+import { Building2, CalendarClock, CheckCircle2, DatabaseBackup, Download, AlertTriangle, FileSpreadsheet, FileText, KeyRound, Printer, MonitorSmartphone, Plus, Trash2, Upload, UserCog, Sparkles } from 'lucide-react'
 import type { BusinessProfile, Role, User } from '../lib/db'
 import { useAuth } from '../lib/auth'
 import { api, getToken } from '../lib/api'
@@ -9,7 +9,7 @@ import { fullReport } from '../lib/fullReport'
 import { useAllData } from '../lib/data'
 import { rangeLabel } from '../lib/format'
 import { DateRangePicker, useDateRange } from '../components/Filters'
-import { Badge, Field, Modal, PageHeader, useUi } from '../components/ui'
+import { Badge, Field, Modal, PageHeader, Segmented, useUi } from '../components/ui'
 import { SectionCard } from '../components/Layout'
 
 export function SettingsPage() {
@@ -374,6 +374,7 @@ function BackupCard() {
           </button>
           <input ref={fileRef} type="file" accept="application/json,.json" className="hidden" onChange={(e) => onRestore(e.target.files?.[0])} />
         </div>
+        <AutoBackup />
         <FullReport />
         <div className="border-t border-slate-100 pt-4 flex flex-wrap gap-2">
           {empty && (
@@ -417,6 +418,126 @@ function BackupCard() {
         </div>
       </div>
     </SectionCard>
+  )
+}
+
+type Every = 'off' | 'daily' | 'weekly' | '2weeks' | '4weeks'
+interface AutoStatus {
+  every: Every
+  folder: string
+  keep: number
+  defaultFolder: string
+  nextAt: number | null
+  last: { at?: number; file?: string; reason?: string; size?: number; error?: string; errorAt?: number } | null
+}
+const EVERY: { value: Every; label: string }[] = [
+  { value: 'off', label: 'Off' },
+  { value: 'daily', label: 'Daily' },
+  { value: 'weekly', label: '1 week' },
+  { value: '2weeks', label: '2 weeks' },
+  { value: '4weeks', label: '4 weeks' },
+]
+const when = (ms?: number | null) => (ms ? new Date(ms).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : '')
+
+/** Automatic backup to a folder on the main computer (pen drive, Google Drive or OneDrive folder) on a schedule. */
+function AutoBackup() {
+  const { toast } = useUi()
+  const [s, setS] = useState<AutoStatus>()
+  const [f, setF] = useState({ every: 'off' as Every, folder: '', keep: 10 })
+  const [busy, setBusy] = useState('')
+  const [err, setErr] = useState('')
+  const load = (x: AutoStatus) => {
+    setS(x)
+    setF({ every: x.every, folder: x.folder, keep: x.keep })
+  }
+  useEffect(() => {
+    api<AutoStatus>('/auto-backup').then(load).catch(() => {})
+  }, [])
+  const dirty = !!s && (f.every !== s.every || f.folder !== s.folder || f.keep !== s.keep)
+  const save = async () => {
+    setBusy('save')
+    setErr('')
+    try {
+      load(await api<AutoStatus>('/auto-backup', { method: 'PUT', body: f }))
+      toast(f.every === 'off' ? 'Automatic backup turned off' : `Automatic backup: ${f.every === 'daily' ? 'every day' : `every ${EVERY.find((e) => e.value === f.every)!.label}`}`)
+    } catch (e) {
+      setErr((e as Error).message)
+    }
+    setBusy('')
+  }
+  const runNow = async () => {
+    setBusy('run')
+    setErr('')
+    try {
+      if (dirty) await api('/auto-backup', { method: 'PUT', body: f })
+      load(await api<AutoStatus>('/auto-backup/run', { body: {} }))
+      toast('Backup saved in the folder')
+      refresh()
+    } catch (e) {
+      setErr((e as Error).message)
+      api<AutoStatus>('/auto-backup').then(setS).catch(() => {})
+    }
+    setBusy('')
+  }
+  if (!s) return null
+  const last = s.last
+  const failed = last?.error && (!last.at || (last.errorAt || 0) > last.at)
+  return (
+    <div className="rounded-2xl border border-slate-200 p-3 sm:p-4">
+      <div className="flex items-center gap-2 font-semibold text-slate-900">
+        <CalendarClock size={18} className="text-brand-700" /> Automatic backup
+      </div>
+      <p className="text-xs text-slate-500 mt-0.5 mb-3">
+        Saves a backup file to a folder on this computer by itself. Use a pen drive, or your Google Drive or OneDrive folder so a copy also goes online. It runs when the app starts and while it is open whenever a backup is due.
+      </p>
+      <div className="grid sm:grid-cols-6 gap-3">
+        <div className="sm:col-span-6">
+          <span className="label">How often</span>
+          <Segmented value={f.every} onChange={(every) => setF({ ...f, every })} options={EVERY} />
+        </div>
+        <Field label="Save in folder" className="sm:col-span-4" hint={<>For example E:\WoodBackup (pen drive) or C:\Users\Ravi\Google Drive\WoodBackup. Leave as it is to use {s.defaultFolder || 'the backups folder'}.</>}>
+          <input className="input font-mono text-sm" value={f.folder} onChange={(e) => setF({ ...f, folder: e.target.value })} placeholder={s.defaultFolder} spellCheck={false} />
+        </Field>
+        <Field label="Keep the last" className="sm:col-span-2">
+          <select className="input" value={f.keep} onChange={(e) => setF({ ...f, keep: Number(e.target.value) })}>
+            {[3, 5, 10, 20, 30, 52, 100].map((n) => (
+              <option key={n} value={n}>
+                {n} backups
+              </option>
+            ))}
+          </select>
+        </Field>
+      </div>
+      <div className="mt-3 rounded-xl bg-slate-50 p-3 text-sm text-slate-600 space-y-1">
+        {failed ? (
+          <div className="flex items-start gap-2 text-red-700">
+            <AlertTriangle size={16} className="shrink-0 mt-0.5" /> Last try failed on {when(last!.errorAt)}: {last!.error}
+          </div>
+        ) : last?.at ? (
+          <div className="flex items-start gap-2">
+            <CheckCircle2 size={16} className="shrink-0 mt-0.5 text-brand-700" />
+            <span>
+              Last backup <b className="text-slate-900">{when(last.at)}</b>
+              <span className="block text-xs text-slate-500 break-all">{last.file}</span>
+            </span>
+          </div>
+        ) : (
+          <div>No automatic backup yet.</div>
+        )}
+        <div>
+          Next backup: <b className="text-slate-900">{s.every === 'off' ? 'Off' : s.nextAt && s.nextAt > Date.now() ? when(s.nextAt) : 'Within a few minutes'}</b>
+        </div>
+      </div>
+      {err && <div className="mt-3 text-sm text-red-700 bg-red-50 rounded-xl px-3 py-2">{err}</div>}
+      <div className="mt-3 flex flex-wrap gap-2">
+        <button className="btn-primary" disabled={!dirty || !!busy} onClick={save}>
+          {busy === 'save' ? 'Saving…' : 'Save setting'}
+        </button>
+        <button className="btn-secondary" disabled={!!busy} onClick={runNow}>
+          <DatabaseBackup size={16} /> {busy === 'run' ? 'Backing up…' : 'Back up now'}
+        </button>
+      </div>
+    </div>
   )
 }
 

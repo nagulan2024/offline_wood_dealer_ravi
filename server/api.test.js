@@ -187,3 +187,36 @@ test('bank accounts: saved by the owner, named on bank and UPI entries', async (
   const backup = (await call('/backup', { token: t })).data
   assert.equal(backup.bank_accounts.length, 1)
 })
+
+test('automatic backup: schedule, folder, keeps the last copies', async () => {
+  const fs = await import('node:fs')
+  const os = await import('node:os')
+  const path = await import('node:path')
+  const t = (await call('/login', { body: { username: 'ravi', password: 'secret123' } })).data.token
+  const staff = (await call('/login', { body: { username: 'staff1', password: 'staff123' } })).data.token
+  assert.equal((await call('/auto-backup', { token: staff })).status, 403)
+  assert.equal((await call('/auto-backup', { token: t })).data.every, 'off')
+  assert.equal((await call('/auto-backup', { token: t, method: 'PUT', body: { every: 'weekly', folder: 'relative/path', keep: 3 } })).status, 400)
+  const folder = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'wd-auto-')), 'pen drive', 'WoodBackup')
+  const set = await call('/auto-backup', { token: t, method: 'PUT', body: { every: 'weekly', folder, keep: 2 } })
+  assert.equal(set.status, 200)
+  assert.equal(set.data.every, 'weekly')
+  // Someone else's file in the folder is never removed
+  fs.writeFileSync(path.join(folder, 'my-notes.txt'), 'keep me')
+  for (let i = 0; i < 3; i++) {
+    const r = await call('/auto-backup/run', { token: t, body: {} })
+    assert.equal(r.status, 200)
+    await new Promise((res) => setTimeout(res, 1100)) // file names carry the second
+  }
+  const files = fs.readdirSync(folder).sort()
+  assert.equal(files.filter((f) => f.startsWith('wood-dealer-auto-backup-')).length, 2)
+  assert.ok(files.includes('my-notes.txt'))
+  const s = (await call('/auto-backup', { token: t })).data
+  assert.ok(s.last.at > 0 && s.nextAt - s.last.at === 7 * 24 * 60 * 60 * 1000)
+  // The file is a normal backup that restores
+  const backup = JSON.parse(fs.readFileSync(s.last.file, 'utf8'))
+  assert.equal(backup.app, 'wood-dealer-manager')
+  assert.equal((await call('/restore', { token: t, body: backup })).status, 200)
+  const t2 = (await call('/login', { body: { username: 'ravi', password: 'secret123' } })).data.token
+  assert.equal((await call('/auto-backup', { token: t2 })).data.folder, folder)
+})
