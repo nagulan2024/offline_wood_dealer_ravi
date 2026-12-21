@@ -150,7 +150,8 @@ export function fullReport(d: AllData, range: DateRange, periodLabel: string): S
       columns: [
         { header: 'Date', value: (x: PersonalRow) => x.date, type: 'date' },
         { header: 'Type', value: (x: PersonalRow) => PERSONAL_KIND_LABELS[x.kind] },
-        { header: 'Person / details', value: (x: PersonalRow) => [x.person, x.notes].filter(Boolean).join(' - ') },
+        { header: 'Person', value: (x: PersonalRow) => x.person },
+        { header: 'Details', value: (x: PersonalRow) => [x.place, x.notes].filter(Boolean).join(' - ') },
         { header: 'Cash / bank', value: (x: PersonalRow) => by(x.mode, x.bankAccountId) },
         { header: 'Added', value: (x: PersonalRow) => (x.amount > 0 ? x.amount : ''), type: 'money' },
         { header: 'Reduced', value: (x: PersonalRow) => (x.amount < 0 ? -x.amount : ''), type: 'money' },

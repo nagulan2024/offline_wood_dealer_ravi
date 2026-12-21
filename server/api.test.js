@@ -169,9 +169,14 @@ test('capital: owner only, one opening entry per account, hidden from staff', as
 test('personal transactions: owner only, kept in backups', async () => {
   const t = (await call('/login', { body: { username: 'ravi', password: '1234' } })).data.token
   await call('/wipe', { token: t, body: {} })
-  const dep = await call('/personal', { token: t, body: { date: '2026-12-03', type: 'deposit', person: 'Indian Bank FD', amount: 200000, mode: 'bank' } })
+  const dep = await call('/personal', { token: t, body: { date: '2026-12-03', type: 'deposit', person: 'Ravi', place: 'Indian Bank FD', amount: 200000, mode: 'bank' } })
   assert.equal(dep.status, 200)
-  assert.equal(dep.data.person, 'Indian Bank FD')
+  assert.equal(dep.data.person, 'Ravi')
+  assert.equal(dep.data.place, 'Indian Bank FD')
+  // The person name is required.
+  assert.equal((await call('/personal', { token: t, body: { date: '2026-12-04', type: 'credit', person: '  ', amount: 500 } })).status, 400)
+  const cap = await call('/capital', { token: t, body: { date: '2026-12-01', type: 'opening', person: 'Ravi', amount: 1000 } })
+  assert.equal(cap.data.person, 'Ravi')
   assert.equal((await call('/personal', { token: t, body: { date: '2026-12-04', type: 'credit', person: 'Murugan', amount: 5000 } })).status, 200)
   assert.equal((await call('/personal', { token: t, body: { date: '2026-12-04', type: 'gift', amount: 5 } })).status, 400)
   assert.equal((await call('/personal', { token: t, body: { date: '2026-12-04', type: 'credit', amount: 0 } })).status, 400)
@@ -317,7 +322,7 @@ test('capital per bank account, and cheque as a payment mode', async () => {
   // A second opening for the same account is refused, even by UPI on it.
   assert.equal((await call('/capital', { token: t, body: { date: '2026-12-02', type: 'opening', amount: 1, mode: 'upi', bankAccountId: sbi } })).status, 400)
   assert.equal((await call('/capital', { token: t, body: { date: '2026-12-02', type: 'opening', amount: 1, mode: 'cash' } })).status, 400)
-  const chq = await call('/personal', { token: t, body: { date: '2026-12-03', type: 'deposit', person: 'FD', amount: 100000, mode: 'cheque', bankAccountId: kvb } })
+  const chq = await call('/personal', { token: t, body: { date: '2026-12-03', type: 'deposit', person: 'Ravi', place: 'FD', amount: 100000, mode: 'cheque', bankAccountId: kvb } })
   assert.equal(chq.status, 200)
   assert.equal(chq.data.mode, 'cheque')
   assert.equal(chq.data.bankAccountId, kvb)

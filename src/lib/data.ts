@@ -244,6 +244,8 @@ export interface PersonalRow {
   at: number
   kind: PersonalKind
   person: string
+  /** For a deposit: where it was put. */
+  place: string
   notes: string
   mode: PayMode
   bankAccountId?: number
@@ -262,9 +264,9 @@ export interface PersonalRow {
 export function personalBook(d: AllData): PersonalRow[] {
   const rows: Omit<PersonalRow, 'balance'>[] = []
   for (const c of d.capital)
-    rows.push({ id: `c${c.id}`, date: c.date, at: c.createdAt, kind: c.type, person: '', notes: c.notes || '', mode: c.mode, bankAccountId: c.bankAccountId, amount: PERSONAL_SIGN[c.type] * c.amount, capital: c })
+    rows.push({ id: `c${c.id}`, date: c.date, at: c.createdAt, kind: c.type, person: c.person || '', place: '', notes: c.notes || '', mode: c.mode, bankAccountId: c.bankAccountId, amount: PERSONAL_SIGN[c.type] * c.amount, capital: c })
   for (const p of d.personal || [])
-    rows.push({ id: `p${p.id}`, date: p.date, at: p.createdAt, kind: p.type, person: p.person || '', notes: p.notes || '', mode: p.mode, bankAccountId: p.bankAccountId, amount: PERSONAL_SIGN[p.type] * p.amount, personal: p })
+    rows.push({ id: `p${p.id}`, date: p.date, at: p.createdAt, kind: p.type, person: p.person || '', place: p.place || '', notes: p.notes || '', mode: p.mode, bankAccountId: p.bankAccountId, amount: PERSONAL_SIGN[p.type] * p.amount, personal: p })
   rows.sort((a, b) => a.date.localeCompare(b.date) || a.at - b.at || a.id.localeCompare(b.id))
   let bal = 0
   return rows.map((r) => ({ ...r, amount: round2(r.amount), balance: (bal = round2(bal + r.amount)) }))

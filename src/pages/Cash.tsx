@@ -73,7 +73,7 @@ function CapitalDashboard() {
   const rows = inPeriod
     .filter(
       (r) =>
-        matches(q, r.person, r.notes, PERSONAL_KIND_LABELS[r.kind]) &&
+        matches(q, r.person, r.place, r.notes, PERSONAL_KIND_LABELS[r.kind]) &&
         (filter === 'all' || (filter === 'capital' ? r.kind === 'opening' || r.kind === 'add' || r.kind === 'withdraw' : r.kind === filter)),
     )
     .reverse()
@@ -97,11 +97,11 @@ function CapitalDashboard() {
     { key: 'kind', header: 'Type', cell: (r) => <Badge tone={KIND_TONE[r.kind]}>{PERSONAL_KIND_LABELS[r.kind]}</Badge>, mobile: 'subtitle' },
     {
       key: 'person',
-      header: 'Person / details',
+      header: 'Person name / details',
       cell: (r) => (
         <div className="min-w-0">
           <div className="font-semibold text-slate-900">{r.person || PERSONAL_KIND_LABELS[r.kind]}</div>
-          {r.notes && <div className="text-xs text-slate-500 truncate max-w-[280px]">{r.notes}</div>}
+          {(r.place || r.notes) && <div className="text-xs text-slate-500 truncate max-w-[280px]">{[r.place, r.notes].filter(Boolean).join(' · ')}</div>}
         </div>
       ),
       mobile: 'title',
@@ -143,7 +143,8 @@ function CapitalDashboard() {
                 columns: [
                   { header: 'Date', value: (r) => r.date, type: 'date' },
                   { header: 'Type', value: (r) => PERSONAL_KIND_LABELS[r.kind] },
-                  { header: 'Person / details', value: (r) => [r.person, r.notes].filter(Boolean).join(' - ') },
+                  { header: 'Person', value: (r) => r.person },
+                  { header: 'Details', value: (r) => [r.place, r.notes].filter(Boolean).join(' - ') },
                   { header: 'Cash / bank', value: (r) => payLabel(r.mode, r.bankAccountId, data.bankAccounts) },
                   { header: 'Added', value: (r) => (r.amount > 0 ? r.amount : ''), type: 'money' },
                   { header: 'Reduced', value: (r) => (r.amount < 0 ? -r.amount : ''), type: 'money' },
@@ -322,6 +323,14 @@ function QuickButton({ icon, label, hint, tone, onClick, disabled }: { icon: Rea
 const CAPITAL_KINDS: CapitalType[] = ['opening', 'add', 'withdraw']
 const isCapital = (k: PersonalKind): k is CapitalType => (CAPITAL_KINDS as string[]).includes(k)
 const SHORT: Record<PersonalKind, string> = { opening: 'Opening', add: 'Add capital', withdraw: 'Withdraw', deposit: 'Deposit', credit: 'Credit given', received: 'Received back' }
+const PERSON_LABEL: Record<PersonalKind, string> = {
+  opening: 'Person name (whose money)',
+  add: 'Person name (whose money)',
+  withdraw: 'Person name (taken by)',
+  deposit: 'Person name (money sent to / deposited by)',
+  credit: 'Person name (money given to)',
+  received: 'Person name (received from)',
+}
 const PLACEHOLDER: Record<PersonalKind, string> = {
   opening: 'e.g. From savings',
   add: 'e.g. From savings, bank loan',
@@ -341,7 +350,7 @@ function EntryForm({ editing, hasOpening, onClose }: { editing: Editing; hasOpen
     : editing.personal
       ? ['deposit', 'credit', 'received']
       : (['opening', 'add', 'deposit', 'credit', 'received', 'withdraw'] as PersonalKind[]).filter((t) => (t === 'add' || t === 'withdraw' ? hasOpening : true))
-  const [f, setF] = useState({ date: existing?.date || today(), kind: editing.kind, amount: existing ? String(existing.amount) : '', person: editing.personal?.person || '', notes: existing?.notes || '' })
+  const [f, setF] = useState({ date: existing?.date || today(), kind: editing.kind, amount: existing ? String(existing.amount) : '', person: existing?.person || '', place: editing.personal?.place || '', notes: existing?.notes || '' })
   const [pay, setPay] = useState<PayChoice>(existing ? { mode: existing.mode, bankAccountId: existing.bankAccountId } : CASH)
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
@@ -352,12 +361,13 @@ function EntryForm({ editing, hasOpening, onClose }: { editing: Editing; hasOpen
     e.preventDefault()
     const amount = round2(Number(f.amount) || 0)
     if (amount <= 0) return setErr('Amount must be more than 0')
+    if (!capital && !f.person.trim()) return setErr('Enter the person name')
     setBusy(true)
-    const base = { date: f.date, type: f.kind, amount, mode: pay.mode, bankAccountId: pay.bankAccountId ?? null, notes: f.notes.trim() }
+    const base = { date: f.date, type: f.kind, person: f.person.trim(), amount, mode: pay.mode, bankAccountId: pay.bankAccountId ?? null, notes: f.notes.trim() }
     try {
       await mutate(() => {
         if (capital) return editing.capital?.id ? api(`/capital/${editing.capital.id}`, { method: 'PUT', body: base }) : api('/capital', { body: base })
-        const body = { ...base, type: f.kind as PersonalType, person: f.person.trim() }
+        const body = { ...base, type: f.kind as PersonalType, place: f.kind === 'deposit' ? f.place.trim() : '' }
         return editing.personal?.id ? api(`/personal/${editing.personal.id}`, { method: 'PUT', body }) : api('/personal', { body })
       })
       toast(existing ? 'Entry updated' : `${PERSONAL_KIND_LABELS[f.kind]}: ${money(amount)} saved`)
@@ -402,9 +412,12 @@ function EntryForm({ editing, hasOpening, onClose }: { editing: Editing; hasOpen
           </div>
           <p className={`mt-2 text-xs font-semibold ${sign > 0 ? 'text-brand-700' : 'text-red-600'}`}>{sign > 0 ? 'Adds to your capital balance' : 'Reduces your capital balance'}</p>
         </div>
-        {!capital && (
-          <Field label={f.kind === 'deposit' ? 'Deposited with' : f.kind === 'credit' ? 'Given to' : 'Received from'} className="col-span-2">
-            <input className="input" value={f.person} onChange={(e) => setF({ ...f, person: e.target.value })} placeholder={f.kind === 'deposit' ? 'e.g. Indian Bank FD' : 'Name'} list="personal-people" />
+        <Field label={`${PERSON_LABEL[f.kind]}${capital ? '' : ' *'}`} className="col-span-2">
+          <input className="input" value={f.person} onChange={(e) => setF({ ...f, person: e.target.value })} placeholder="Person name" list="personal-people" required={!capital} />
+        </Field>
+        {f.kind === 'deposit' && (
+          <Field label="Deposited at (bank, FD, chit, post office)" className="col-span-2">
+            <input className="input" value={f.place} onChange={(e) => setF({ ...f, place: e.target.value })} placeholder="e.g. Indian Bank FD" />
           </Field>
         )}
         <Field label="Date *">
@@ -428,7 +441,7 @@ function EntryForm({ editing, hasOpening, onClose }: { editing: Editing; hasOpen
 /** Names used before, offered while typing. */
 function PeopleList() {
   const data = useAllData()
-  const names = [...new Set((data?.personal || []).map((p) => p.person?.trim()).filter(Boolean))]
+  const names = [...new Set([...(data?.personal || []), ...(data?.capital || [])].map((p) => p.person?.trim()).filter(Boolean))]
   return (
     <datalist id="personal-people">
       {names.map((n) => (

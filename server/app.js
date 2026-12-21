@@ -359,18 +359,20 @@ export function createApp(db, { dbFile = '' } = {}) {
     if (!PERSONAL_TYPES.includes(b.type)) bad('Choose deposit, credit given or money received')
     const amount = round2(num(b.amount))
     if (!(amount > 0)) bad('Amount must be more than 0')
-    return { date: b.date, type: b.type, person: str(b.person, 120), amount, mode: MODES.includes(b.mode) ? b.mode : 'cash', bank_account_id: bankFor(b), notes: str(b.notes, 1000) }
+    const person = str(b.person, 120)
+    if (!person) bad('Enter the person name')
+    return { date: b.date, type: b.type, person, place: str(b.place, 120), amount, mode: MODES.includes(b.mode) ? b.mode : 'cash', bank_account_id: bankFor(b), notes: str(b.notes, 1000) }
   }
   app.post('/api/personal', ownerOnly, (req, res) => {
     const p = personalInput(req.body || {})
-    const r = q('INSERT INTO personal (date, type, person, amount, mode, bank_account_id, notes, created_at, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(p.date, p.type, p.person, p.amount, p.mode, p.bank_account_id, p.notes, Date.now(), req.user.username)
+    const r = q('INSERT INTO personal (date, type, person, place, amount, mode, bank_account_id, notes, created_at, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(p.date, p.type, p.person, p.place, p.amount, p.mode, p.bank_account_id, p.notes, Date.now(), req.user.username)
     res.json(toPersonal(q('SELECT * FROM personal WHERE id = ?').get(r.lastInsertRowid)))
   })
   app.put('/api/personal/:id', ownerOnly, (req, res) => {
     const id = Number(req.params.id)
     if (!q('SELECT id FROM personal WHERE id = ?').get(id)) throw new HttpError(404, 'Not found')
     const p = personalInput(req.body || {})
-    q('UPDATE personal SET date = ?, type = ?, person = ?, amount = ?, mode = ?, bank_account_id = ?, notes = ? WHERE id = ?').run(p.date, p.type, p.person, p.amount, p.mode, p.bank_account_id, p.notes, id)
+    q('UPDATE personal SET date = ?, type = ?, person = ?, place = ?, amount = ?, mode = ?, bank_account_id = ?, notes = ? WHERE id = ?').run(p.date, p.type, p.person, p.place, p.amount, p.mode, p.bank_account_id, p.notes, id)
     res.json(toPersonal(q('SELECT * FROM personal WHERE id = ?').get(id)))
   })
   app.delete('/api/personal/:id', ownerOnly, (req, res) => {
@@ -389,18 +391,18 @@ export function createApp(db, { dbFile = '' } = {}) {
     // One opening capital for cash and one for each bank account, so each shows its own starting amount.
     if (b.type === 'opening' && q("SELECT id FROM capital WHERE type = 'opening' AND id != ? AND (CASE WHEN mode = 'cash' THEN 0 ELSE IFNULL(bank_account_id, -1) END) = ?").get(id, mode === 'cash' ? 0 : (bank ?? -1)))
       bad(mode === 'cash' ? 'Opening capital in cash is already entered. Edit it, or use Add capital.' : 'Opening capital for this account is already entered. Edit it, or use Add capital.')
-    return { date: b.date, type: b.type, amount, mode, bank_account_id: bank, notes: str(b.notes, 1000) }
+    return { date: b.date, type: b.type, person: str(b.person, 120), amount, mode, bank_account_id: bank, notes: str(b.notes, 1000) }
   }
   app.post('/api/capital', ownerOnly, (req, res) => {
     const c = capitalInput(req.body || {})
-    const r = q('INSERT INTO capital (date, type, amount, mode, bank_account_id, notes, created_at, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(c.date, c.type, c.amount, c.mode, c.bank_account_id, c.notes, Date.now(), req.user.username)
+    const r = q('INSERT INTO capital (date, type, person, amount, mode, bank_account_id, notes, created_at, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(c.date, c.type, c.person, c.amount, c.mode, c.bank_account_id, c.notes, Date.now(), req.user.username)
     res.json(toCapital(q('SELECT * FROM capital WHERE id = ?').get(r.lastInsertRowid)))
   })
   app.put('/api/capital/:id', ownerOnly, (req, res) => {
     const id = Number(req.params.id)
     if (!q('SELECT id FROM capital WHERE id = ?').get(id)) throw new HttpError(404, 'Not found')
     const c = capitalInput(req.body || {}, id)
-    q('UPDATE capital SET date = ?, type = ?, amount = ?, mode = ?, bank_account_id = ?, notes = ? WHERE id = ?').run(c.date, c.type, c.amount, c.mode, c.bank_account_id, c.notes, id)
+    q('UPDATE capital SET date = ?, type = ?, person = ?, amount = ?, mode = ?, bank_account_id = ?, notes = ? WHERE id = ?').run(c.date, c.type, c.person, c.amount, c.mode, c.bank_account_id, c.notes, id)
     res.json(toCapital(q('SELECT * FROM capital WHERE id = ?').get(id)))
   })
   app.delete('/api/capital/:id', ownerOnly, (req, res) => {

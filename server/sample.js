@@ -65,20 +65,20 @@ export function loadSampleData(db, username) {
     if (Math.random() < 0.08) exp('other', pick(['Diesel', 'Weighbridge', 'Tea & snacks']), Math.round(200 + Math.random() * 1500), '')
   }
   // A few of the owner's personal transactions.
-  const addPersonal = db.prepare('INSERT INTO personal (date, type, person, amount, mode, notes, created_at, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+  const addPersonal = db.prepare('INSERT INTO personal (date, type, person, place, amount, mode, notes, created_at, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
   const ago = (n) => {
     const d = new Date(now)
     d.setDate(d.getDate() - n)
     return d
   }
-  for (const [n, type, person, amount, mode, note] of [
-    [100, 'deposit', 'Indian Bank FD', 200000, 'bank', 'Fixed deposit, 1 year'],
-    [75, 'credit', 'Murugan (cousin)', 50000, 'cash', 'Hand loan'],
-    [40, 'credit', 'Selvi', 25000, 'upi', 'For school fees'],
-    [20, 'received', 'Murugan (cousin)', 20000, 'cash', 'Part repayment'],
-    [6, 'deposit', 'Post office RD', 10000, 'cash', 'Monthly RD'],
+  for (const [n, type, person, place, amount, mode, note] of [
+    [100, 'deposit', 'Ravichandran', 'Indian Bank FD', 200000, 'bank', 'Fixed deposit, 1 year'],
+    [75, 'credit', 'Murugan (cousin)', '', 50000, 'cash', 'Hand loan'],
+    [40, 'credit', 'Selvi', '', 25000, 'upi', 'For school fees'],
+    [20, 'received', 'Murugan (cousin)', '', 20000, 'cash', 'Part repayment'],
+    [6, 'deposit', 'Lakshmi (wife)', 'Post office RD', 10000, 'cash', 'Monthly RD'],
   ])
-    addPersonal.run(iso(ago(n)), type, person, amount, mode, note, ago(n).getTime(), username)
+    addPersonal.run(iso(ago(n)), type, person, place, amount, mode, note, ago(n).getTime(), username)
   // Bank and UPI entries go to one of the two sample accounts.
   for (const t of ['trades', 'trade_payments', 'expenses', 'capital', 'personal']) db.prepare(`UPDATE ${t} SET bank_account_id = CASE WHEN id % 3 = 0 THEN ? ELSE ? END WHERE mode != 'cash'`).run(kvb, sbi)
   db.prepare('UPDATE trade_payments SET bank_account_id = (SELECT t.bank_account_id FROM trades t WHERE t.id = trade_id)').run()

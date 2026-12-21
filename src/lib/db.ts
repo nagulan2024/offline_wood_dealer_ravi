@@ -85,6 +85,8 @@ export interface CapitalEntry {
   id?: number
   date: string
   type: CapitalType
+  /** Whose money it is, or who it was given to. */
+  person?: string
   amount: number
   mode: PayMode
   bankAccountId?: number
@@ -98,8 +100,10 @@ export interface PersonalEntry {
   id?: number
   date: string
   type: PersonalType
-  /** Who or where: a bank FD, a relative, a friend. */
+  /** The person the money was sent to or came from. */
   person?: string
+  /** For a deposit: where it was put, e.g. a bank FD or post office RD. */
+  place?: string
   amount: number
   mode: PayMode
   bankAccountId?: number
