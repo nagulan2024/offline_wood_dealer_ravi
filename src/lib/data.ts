@@ -231,7 +231,7 @@ export const PERSONAL_KIND_LABELS: Record<PersonalKind, string> = {
   add: 'Capital added',
   withdraw: 'Capital withdrawn',
   deposit: 'Deposit',
-  credit: 'Credit given',
+  credit: 'Credit',
   received: 'Received back',
 }
 
@@ -259,7 +259,7 @@ export interface PersonalRow {
 
 /**
  * The capital account, oldest first, with a running balance:
- * opening capital + capital added + money received back − deposits − credits given − capital withdrawn.
+ * opening capital + capital added + money received back − deposits − credits − capital withdrawn.
  */
 export function personalBook(d: AllData): PersonalRow[] {
   const rows: Omit<PersonalRow, 'balance'>[] = []
@@ -278,7 +278,7 @@ export interface PersonalSummary {
   deposits: number
   credits: number
   received: number
-  /** Credit given − received back: what people still owe the owner. */
+  /** Credit − received back: what people still owe the owner. */
   creditOutstanding: number
   balance: number
 }

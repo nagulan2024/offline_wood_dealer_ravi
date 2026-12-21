@@ -356,7 +356,7 @@ export function createApp(db, { dbFile = '' } = {}) {
   /* ---------- personal transactions (owner) ---------- */
   const personalInput = (b) => {
     if (!isDate(b.date)) bad('Date is required')
-    if (!PERSONAL_TYPES.includes(b.type)) bad('Choose deposit, credit given or money received')
+    if (!PERSONAL_TYPES.includes(b.type)) bad('Choose deposit, credit or money received')
     const amount = round2(num(b.amount))
     if (!(amount > 0)) bad('Amount must be more than 0')
     const person = str(b.person, 120)

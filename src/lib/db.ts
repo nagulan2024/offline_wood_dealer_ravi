@@ -95,7 +95,7 @@ export interface CapitalEntry {
   createdBy: string
 }
 
-/** The owner's personal transaction, kept apart from the business: deposits, credits given, money received back. */
+/** The owner's personal transaction, kept apart from the business: deposits, credits, money received back. */
 export interface PersonalEntry {
   id?: number
   date: string

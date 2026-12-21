@@ -42,7 +42,7 @@ function CapitalDashboard() {
   const total = useMemo(() => personalSummary(all), [all])
   const opening = data?.capital.find((c) => c.type === 'opening')
 
-  // What each person still owes the owner: credit given − received back.
+  // What each person still owes the owner: credit − received back.
   const people = useMemo(() => {
     const m = new Map<string, { name: string; given: number; back: number; last: string }>()
     for (const r of all) {
@@ -126,12 +126,12 @@ function CapitalDashboard() {
 
   if (!data) return <div className="p-10 text-center text-slate-400">Loading…</div>
 
-  const empty = <EmptyState icon={<Wallet size={26} />} title="No entries for this filter" text="Capital, deposits, credits given and money received back show here." />
+  const empty = <EmptyState icon={<Wallet size={26} />} title="No entries for this filter" text="Capital, deposits, credits and money received back show here." />
   return (
     <>
       <PageHeader
         title="Cash & Capital"
-        subtitle="Your own money, kept apart from the business: capital, deposits, credits given and money received back"
+        subtitle="Your own money, kept apart from the business: capital, deposits, credits and money received back"
         actions={
           <>
             <ExportMenu
@@ -180,7 +180,7 @@ function CapitalDashboard() {
       {/* Quick entry: the four things the owner does most. */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 mb-5">
         <QuickButton icon={<Landmark size={20} />} label="Deposit" hint="Reduces capital" tone="bg-sky-50 text-sky-700" onClick={() => setEditing({ kind: 'deposit' })} />
-        <QuickButton icon={<HandCoins size={20} />} label="Credit given" hint="Reduces capital" tone="bg-amber-50 text-amber-700" onClick={() => setEditing({ kind: 'credit' })} />
+        <QuickButton icon={<HandCoins size={20} />} label="Credit" hint="Reduces capital" tone="bg-amber-50 text-amber-700" onClick={() => setEditing({ kind: 'credit' })} />
         <QuickButton icon={<Undo2 size={20} />} label="Received back" hint="Adds to capital" tone="bg-brand-50 text-brand-700" onClick={() => setEditing({ kind: 'received' })} />
         <QuickButton icon={<ArrowUpRight size={20} />} label="Withdraw" hint="Reduces capital" tone="bg-violet-50 text-violet-700" onClick={() => setEditing({ kind: 'withdraw' })} disabled={!opening} />
       </div>
@@ -208,7 +208,7 @@ function CapitalDashboard() {
             <Line label="Capital (opening + added)" value={total.capital} sign="+" />
             <Line label="Received back" value={total.received} sign="+" />
             <Line label="Deposits" value={total.deposits} sign="−" />
-            <Line label="Credits given" value={total.credits} sign="−" />
+            <Line label="Credits" value={total.credits} sign="−" />
             {total.withdrawn > 0 && <Line label="Capital withdrawn" value={total.withdrawn} sign="−" />}
             <div className="sm:col-span-2 border-t border-slate-200 mt-1 pt-2 flex justify-between font-bold">
               <dt>Capital balance</dt>
@@ -223,7 +223,7 @@ function CapitalDashboard() {
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 mb-5">
         <StatCard label="Capital" value={money(total.capital)} sub="Opening + added" icon={<PiggyBank size={20} />} tone="green" />
         <StatCard label="Deposits" value={money(total.deposits)} sub={`${all.filter((r) => r.kind === 'deposit').length} entries`} icon={<Landmark size={20} />} tone="blue" />
-        <StatCard label="Credits given" value={money(total.credits)} sub={`Received back ${money(total.received)}`} icon={<HandCoins size={20} />} tone="amber" />
+        <StatCard label="Credits" value={money(total.credits)} sub={`Received back ${money(total.received)}`} icon={<HandCoins size={20} />} tone="amber" />
         <StatCard label="Others owe you" value={<span className={total.creditOutstanding > 0 ? 'text-amber-700' : ''}>{money(total.creditOutstanding)}</span>} sub={`${people.length} people`} icon={<ArrowDownLeft size={20} />} tone="red" />
       </div>
 
@@ -247,7 +247,7 @@ function CapitalDashboard() {
                   <div className="min-w-0">
                     <div className="text-sm font-semibold text-slate-900 truncate">{p.name}</div>
                     <div className="text-xs text-slate-500">
-                      Given {money(p.given)}
+                      Credit {money(p.given)}
                       {p.back > 0 && ` · back ${money(p.back)}`}
                     </div>
                   </div>
@@ -322,7 +322,7 @@ function QuickButton({ icon, label, hint, tone, onClick, disabled }: { icon: Rea
 
 const CAPITAL_KINDS: CapitalType[] = ['opening', 'add', 'withdraw']
 const isCapital = (k: PersonalKind): k is CapitalType => (CAPITAL_KINDS as string[]).includes(k)
-const SHORT: Record<PersonalKind, string> = { opening: 'Opening', add: 'Add capital', withdraw: 'Withdraw', deposit: 'Deposit', credit: 'Credit given', received: 'Received back' }
+const SHORT: Record<PersonalKind, string> = { opening: 'Opening', add: 'Add capital', withdraw: 'Withdraw', deposit: 'Deposit', credit: 'Credit', received: 'Received back' }
 const PERSON_LABEL: Record<PersonalKind, string> = {
   opening: 'Person name (whose money)',
   add: 'Person name (whose money)',

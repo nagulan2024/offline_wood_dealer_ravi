@@ -76,7 +76,7 @@ export function Dashboard() {
         {cap && (
           <ModuleCard
             title="Cash & Capital"
-            text="Your own money: capital, deposits and credits given"
+            text="Your own money: capital, deposits and credits"
             icon={<Landmark size={22} />}
             className="from-slate-800 to-slate-950"
             onOpen={() => nav('/cash')}

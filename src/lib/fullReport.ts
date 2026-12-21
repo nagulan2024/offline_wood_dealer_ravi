@@ -160,7 +160,7 @@ export function fullReport(d: AllData, range: DateRange, periodLabel: string): S
       totals: { Date: 'Total', Added: sum(personal.filter((x) => x.amount > 0), (x) => x.amount), Reduced: sum(personal.filter((x) => x.amount < 0), (x) => -x.amount) },
       summary: [
         ['Capital balance now', rs(cap.balance)],
-        ['Others owe you (credit given - received back)', rs(cap.creditOutstanding)],
+        ['Others owe you (credit - received back)', rs(cap.creditOutstanding)],
       ],
     },
     {
