@@ -108,7 +108,7 @@ export function openDb(file) {
     CREATE INDEX IF NOT EXISTS capital_date ON capital(date);
 
     -- the owner's personal transactions, kept apart from the business:
-    -- deposits and credits reduce the capital balance, money received back adds to it
+    -- credits (money coming in) add to the capital balance, deposits (money going out) reduce it
     CREATE TABLE IF NOT EXISTS personal (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       date TEXT NOT NULL,

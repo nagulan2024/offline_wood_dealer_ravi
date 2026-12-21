@@ -1,5 +1,5 @@
 import { useMemo, useState, type FormEvent, type ReactNode } from 'react'
-import { ArrowDownLeft, ArrowUpRight, HandCoins, Landmark, Lock, Pencil, PiggyBank, Plus, Trash2, Undo2, Wallet } from 'lucide-react'
+import { ArrowDownLeft, ArrowUpRight, Landmark, Lock, Pencil, PiggyBank, Plus, Trash2, Wallet } from 'lucide-react'
 import type { CapitalEntry, CapitalType, PersonalEntry, PersonalType } from '../lib/db'
 import { api } from '../lib/api'
 import { mutate } from '../lib/store'
@@ -17,10 +17,10 @@ import { CASH, payLabel, type PayChoice } from '../lib/banks'
 import { Line } from './CashBook'
 import { BankAccountsSection } from './BankAccounts'
 
-const KIND_TONE: Record<PersonalKind, Tone> = { opening: 'green', add: 'green', received: 'green', withdraw: 'violet', deposit: 'blue', credit: 'amber' }
+const KIND_TONE: Record<PersonalKind, Tone> = { opening: 'green', add: 'green', received: 'green', withdraw: 'violet', deposit: 'blue', credit: 'green' }
 const rs = (n: number) => money(n).replace('₹', 'Rs ')
 
-type Filter = 'all' | 'capital' | 'deposit' | 'credit' | 'received'
+type Filter = 'all' | 'capital' | 'deposit' | 'credit'
 /** What the form is for: a capital entry or a personal transaction. */
 type Editing = { kind: PersonalKind; capital?: CapitalEntry; personal?: PersonalEntry }
 
@@ -42,19 +42,18 @@ function CapitalDashboard() {
   const total = useMemo(() => personalSummary(all), [all])
   const opening = data?.capital.find((c) => c.type === 'opening')
 
-  // What each person still owes the owner: credit − received back.
+  // Money in (credits) and out (deposits) for each person.
   const people = useMemo(() => {
-    const m = new Map<string, { name: string; given: number; back: number; last: string }>()
+    const m = new Map<string, { name: string; in: number; out: number }>()
     for (const r of all) {
-      if (r.kind !== 'credit' && r.kind !== 'received') continue
+      if (!r.personal) continue
       const key = r.person.trim().toLowerCase() || '—'
-      const x = m.get(key) || { name: r.person.trim() || 'No name', given: 0, back: 0, last: r.date }
-      if (r.kind === 'credit') x.given += -r.amount
-      else x.back += r.amount
-      x.last = r.date
+      const x = m.get(key) || { name: r.person.trim() || 'No name', in: 0, out: 0 }
+      if (r.amount > 0) x.in += r.amount
+      else x.out -= r.amount
       m.set(key, x)
     }
-    return [...m.values()].map((x) => ({ ...x, due: round2(x.given - x.back) })).filter((x) => Math.abs(x.due) > 0.004).sort((a, b) => b.due - a.due)
+    return [...m.values()].map((x) => ({ ...x, in: round2(x.in), out: round2(x.out) })).sort((a, b) => b.in + b.out - (a.in + a.out))
   }, [all])
 
   const chart = useMemo(() => {
@@ -126,12 +125,12 @@ function CapitalDashboard() {
 
   if (!data) return <div className="p-10 text-center text-slate-400">Loading…</div>
 
-  const empty = <EmptyState icon={<Wallet size={26} />} title="No entries for this filter" text="Capital, deposits, credits and money received back show here." />
+  const empty = <EmptyState icon={<Wallet size={26} />} title="No entries for this filter" text="Capital, deposits and credits show here." />
   return (
     <>
       <PageHeader
         title="Cash & Capital"
-        subtitle="Your own money, kept apart from the business: capital, deposits, credits and money received back"
+        subtitle="Your own money, kept apart from the business: capital, credits (money in) and deposits (money out)"
         actions={
           <>
             <ExportMenu
@@ -169,7 +168,7 @@ function CapitalDashboard() {
           <PiggyBank className="text-amber-600 shrink-0" size={28} />
           <div className="flex-1 text-sm text-amber-900">
             <div className="font-semibold">Start by entering your capital amount</div>
-            The money you start with in cash and in each bank account, for example ₹5,00,000 in SBI. Add one opening capital for each account. Each deposit or credit you give reduces it; money received back adds to it.
+            The money you start with in cash and in each bank account, for example ₹5,00,000 in SBI. Add one opening capital for each account. Each credit (money coming in) adds to it; each deposit reduces it.
           </div>
           <button className="btn-primary" onClick={() => setEditing({ kind: 'opening' })}>
             <Plus size={16} /> Opening capital
@@ -179,9 +178,9 @@ function CapitalDashboard() {
 
       {/* Quick entry: the four things the owner does most. */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 mb-5">
-        <QuickButton icon={<Landmark size={20} />} label="Deposit" hint="Reduces capital" tone="bg-sky-50 text-sky-700" onClick={() => setEditing({ kind: 'deposit' })} />
-        <QuickButton icon={<HandCoins size={20} />} label="Credit" hint="Reduces capital" tone="bg-amber-50 text-amber-700" onClick={() => setEditing({ kind: 'credit' })} />
-        <QuickButton icon={<Undo2 size={20} />} label="Received back" hint="Adds to capital" tone="bg-brand-50 text-brand-700" onClick={() => setEditing({ kind: 'received' })} />
+        <QuickButton icon={<Landmark size={20} />} label="Deposit" hint="Money out, reduces capital" tone="bg-sky-50 text-sky-700" onClick={() => setEditing({ kind: 'deposit' })} />
+        <QuickButton icon={<ArrowDownLeft size={20} />} label="Credit" hint="Money in, adds to capital" tone="bg-brand-50 text-brand-700" onClick={() => setEditing({ kind: 'credit' })} />
+        <QuickButton icon={<PiggyBank size={20} />} label="Add capital" hint="Adds to capital" tone="bg-amber-50 text-amber-700" onClick={() => setEditing({ kind: opening ? 'add' : 'opening' })} />
         <QuickButton icon={<ArrowUpRight size={20} />} label="Withdraw" hint="Reduces capital" tone="bg-violet-50 text-violet-700" onClick={() => setEditing({ kind: 'withdraw' })} disabled={!opening} />
       </div>
 
@@ -197,8 +196,8 @@ function CapitalDashboard() {
               <div className="font-semibold tabular-nums">{money(total.capital)}</div>
             </div>
             <div className="rounded-xl bg-white/8 px-3 py-2">
-              <div className="text-brand-200/80">Others owe you</div>
-              <div className="font-semibold tabular-nums">{money(total.creditOutstanding)}</div>
+              <div className="text-brand-200/80">Credits (money in)</div>
+              <div className="font-semibold tabular-nums">{money(total.credits)}</div>
             </div>
           </div>
           {opening && <div className="mt-3 text-xs text-brand-200/70">Since opening capital on {fmtDate(opening.date)}</div>}
@@ -206,9 +205,9 @@ function CapitalDashboard() {
         <SectionCard title="How the balance is worked out" className="lg:col-span-2">
           <dl className="p-4 sm:p-5 grid sm:grid-cols-2 gap-x-8 gap-y-2 text-sm">
             <Line label="Capital (opening + added)" value={total.capital} sign="+" />
-            <Line label="Received back" value={total.received} sign="+" />
-            <Line label="Deposits" value={total.deposits} sign="−" />
-            <Line label="Credits" value={total.credits} sign="−" />
+            <Line label="Credits (money in)" value={total.credits} sign="+" />
+            {total.received > 0 && <Line label="Received back" value={total.received} sign="+" />}
+            <Line label="Deposits (money out)" value={total.deposits} sign="−" />
             {total.withdrawn > 0 && <Line label="Capital withdrawn" value={total.withdrawn} sign="−" />}
             <div className="sm:col-span-2 border-t border-slate-200 mt-1 pt-2 flex justify-between font-bold">
               <dt>Capital balance</dt>
@@ -222,9 +221,9 @@ function CapitalDashboard() {
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 mb-5">
         <StatCard label="Capital" value={money(total.capital)} sub="Opening + added" icon={<PiggyBank size={20} />} tone="green" />
-        <StatCard label="Deposits" value={money(total.deposits)} sub={`${all.filter((r) => r.kind === 'deposit').length} entries`} icon={<Landmark size={20} />} tone="blue" />
-        <StatCard label="Credits" value={money(total.credits)} sub={`Received back ${money(total.received)}`} icon={<HandCoins size={20} />} tone="amber" />
-        <StatCard label="Others owe you" value={<span className={total.creditOutstanding > 0 ? 'text-amber-700' : ''}>{money(total.creditOutstanding)}</span>} sub={`${people.length} people`} icon={<ArrowDownLeft size={20} />} tone="red" />
+        <StatCard label="Deposits" value={<span className="text-red-600">{money(total.deposits)}</span>} sub={`Money out · ${all.filter((r) => r.kind === 'deposit').length} entries`} icon={<Landmark size={20} />} tone="blue" />
+        <StatCard label="Credits" value={<span className="text-brand-700">{money(total.credits)}</span>} sub={`Money in · ${all.filter((r) => r.kind === 'credit').length} entries`} icon={<ArrowDownLeft size={20} />} tone="green" />
+        <StatCard label="Withdrawn" value={money(total.withdrawn)} sub="Capital taken out" icon={<ArrowUpRight size={20} />} tone="violet" />
       </div>
 
       <div className="grid lg:grid-cols-3 gap-4 sm:gap-5 mb-5">
@@ -239,24 +238,21 @@ function CapitalDashboard() {
             />
           </div>
         </SectionCard>
-        <SectionCard title="Credit to collect">
+        <SectionCard title="By person">
           {people.length ? (
             <ul className="divide-y divide-slate-100">
               {people.slice(0, 8).map((p) => (
                 <li key={p.name} className="flex items-center justify-between gap-3 px-4 sm:px-5 py-3">
-                  <div className="min-w-0">
-                    <div className="text-sm font-semibold text-slate-900 truncate">{p.name}</div>
-                    <div className="text-xs text-slate-500">
-                      Credit {money(p.given)}
-                      {p.back > 0 && ` · back ${money(p.back)}`}
-                    </div>
+                  <div className="text-sm font-semibold text-slate-900 truncate min-w-0">{p.name}</div>
+                  <div className="text-right text-xs tabular-nums shrink-0">
+                    {p.in > 0 && <div className="font-bold text-brand-700">+{money(p.in)} credit</div>}
+                    {p.out > 0 && <div className="font-bold text-red-600">−{money(p.out)} deposit</div>}
                   </div>
-                  <div className={`text-sm font-bold tabular-nums ${p.due > 0 ? 'text-amber-700' : 'text-brand-700'}`}>{money(p.due)}</div>
                 </li>
               ))}
             </ul>
           ) : (
-            <p className="p-8 text-center text-sm text-slate-500">Nobody owes you money.</p>
+            <p className="p-8 text-center text-sm text-slate-500">No credits or deposits yet.</p>
           )}
         </SectionCard>
       </div>
@@ -273,7 +269,6 @@ function CapitalDashboard() {
               { value: 'capital', label: 'Capital' },
               { value: 'deposit', label: 'Deposits' },
               { value: 'credit', label: 'Credits' },
-              { value: 'received', label: 'Received' },
             ]}
           />
         </Toolbar>
@@ -328,7 +323,7 @@ const PERSON_LABEL: Record<PersonalKind, string> = {
   add: 'Person name (whose money)',
   withdraw: 'Person name (taken by)',
   deposit: 'Person name (money sent to / deposited by)',
-  credit: 'Person name (money given to)',
+  credit: 'Person name (received from)',
   received: 'Person name (received from)',
 }
 const PLACEHOLDER: Record<PersonalKind, string> = {
@@ -336,7 +331,7 @@ const PLACEHOLDER: Record<PersonalKind, string> = {
   add: 'e.g. From savings, bank loan',
   withdraw: 'e.g. Home expenses',
   deposit: 'e.g. Fixed deposit, 1 year',
-  credit: 'e.g. Hand loan, to return in 3 months',
+  credit: 'e.g. Rent received, interest, payment from a friend',
   received: 'e.g. Part repayment',
 }
 
@@ -348,8 +343,8 @@ function EntryForm({ editing, hasOpening, onClose }: { editing: Editing; hasOpen
   const kinds: PersonalKind[] = editing.capital
     ? CAPITAL_KINDS
     : editing.personal
-      ? ['deposit', 'credit', 'received']
-      : (['opening', 'add', 'deposit', 'credit', 'received', 'withdraw'] as PersonalKind[]).filter((t) => (t === 'add' || t === 'withdraw' ? hasOpening : true))
+      ? (['deposit', 'credit', ...(editing.personal.type === 'received' ? ['received'] : [])] as PersonalKind[])
+      : (['opening', 'add', 'credit', 'deposit', 'withdraw'] as PersonalKind[]).filter((t) => (t === 'add' || t === 'withdraw' ? hasOpening : true))
   const [f, setF] = useState({ date: existing?.date || today(), kind: editing.kind, amount: existing ? String(existing.amount) : '', person: existing?.person || '', place: editing.personal?.place || '', notes: existing?.notes || '' })
   const [pay, setPay] = useState<PayChoice>(existing ? { mode: existing.mode, bankAccountId: existing.bankAccountId } : CASH)
   const [err, setErr] = useState('')
@@ -427,7 +422,7 @@ function EntryForm({ editing, hasOpening, onClose }: { editing: Editing; hasOpen
           <input type="number" inputMode="decimal" step="0.01" min="0" className="input" value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} placeholder="e.g. 50000" required autoFocus={!existing} />
         </Field>
         {Number(f.amount) > 0 && <div className="col-span-2 -mt-2 text-sm font-semibold text-brand-800">{money(Number(f.amount))}</div>}
-        <PaySelect className="col-span-2" label={sign > 0 ? 'Put into (cash / bank account)' : 'Taken from (cash / bank account)'} value={pay} onChange={setPay} />
+        <PaySelect className="col-span-2" label={f.kind === 'credit' ? 'Credited to (cash / bank account)' : sign > 0 ? 'Put into (cash / bank account)' : 'Taken from (cash / bank account)'} value={pay} onChange={setPay} />
         <Field label="Note" className="col-span-2">
           <textarea className="input" rows={2} value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} placeholder={PLACEHOLDER[f.kind]} />
         </Field>

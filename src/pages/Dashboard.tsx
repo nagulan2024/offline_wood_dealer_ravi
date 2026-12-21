@@ -76,7 +76,7 @@ export function Dashboard() {
         {cap && (
           <ModuleCard
             title="Cash & Capital"
-            text="Your own money: capital, deposits and credits"
+            text="Your own money: capital, credits and deposits"
             icon={<Landmark size={22} />}
             className="from-slate-800 to-slate-950"
             onOpen={() => nav('/cash')}
@@ -84,7 +84,7 @@ export function Dashboard() {
               { label: 'Capital balance', value: money(cap.balance), negative: cap.balance < 0 },
               { label: 'Capital put in', value: money(cap.capital) },
               { label: 'Deposits', value: money(cap.deposits) },
-              { label: 'Others owe you', value: money(cap.creditOutstanding) },
+              { label: 'Credits (money in)', value: money(cap.credits) },
             ]}
             onFigure={() => nav('/cash')}
             empty={data.capital.length === 0 ? 'Enter your opening capital to start' : undefined}

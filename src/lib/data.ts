@@ -236,7 +236,8 @@ export const PERSONAL_KIND_LABELS: Record<PersonalKind, string> = {
 }
 
 /** +1 adds to the capital balance, −1 takes from it. */
-export const PERSONAL_SIGN: Record<PersonalKind, 1 | -1> = { opening: 1, add: 1, received: 1, withdraw: -1, deposit: -1, credit: -1 }
+/** Credit is money coming in (income credited to cash or a bank account); a deposit is money going out. */
+export const PERSONAL_SIGN: Record<PersonalKind, 1 | -1> = { opening: 1, add: 1, credit: 1, received: 1, withdraw: -1, deposit: -1 }
 
 export interface PersonalRow {
   id: string
@@ -259,7 +260,7 @@ export interface PersonalRow {
 
 /**
  * The capital account, oldest first, with a running balance:
- * opening capital + capital added + money received back − deposits − credits − capital withdrawn.
+ * opening capital + capital added + credits (money in) + money received back − deposits − capital withdrawn.
  */
 export function personalBook(d: AllData): PersonalRow[] {
   const rows: Omit<PersonalRow, 'balance'>[] = []
@@ -278,8 +279,6 @@ export interface PersonalSummary {
   deposits: number
   credits: number
   received: number
-  /** Credit − received back: what people still owe the owner. */
-  creditOutstanding: number
   balance: number
 }
 
@@ -287,5 +286,5 @@ export function personalSummary(rows: PersonalRow[]): PersonalSummary {
   const of = (...k: PersonalKind[]) => round2(Math.abs(sum(rows.filter((r) => k.includes(r.kind)), (r) => r.amount)))
   const credits = of('credit')
   const received = of('received')
-  return { capital: of('opening', 'add'), withdrawn: of('withdraw'), deposits: of('deposit'), credits, received, creditOutstanding: round2(credits - received), balance: sum(rows, (r) => r.amount) }
+  return { capital: of('opening', 'add'), withdrawn: of('withdraw'), deposits: of('deposit'), credits, received, balance: sum(rows, (r) => r.amount) }
 }

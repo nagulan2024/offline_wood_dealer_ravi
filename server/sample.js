@@ -73,9 +73,9 @@ export function loadSampleData(db, username) {
   }
   for (const [n, type, person, place, amount, mode, note] of [
     [100, 'deposit', 'Ravichandran', 'Indian Bank FD', 200000, 'bank', 'Fixed deposit, 1 year'],
-    [75, 'credit', 'Murugan (cousin)', '', 50000, 'cash', 'Hand loan'],
-    [40, 'credit', 'Selvi', '', 25000, 'upi', 'For school fees'],
-    [20, 'received', 'Murugan (cousin)', '', 20000, 'cash', 'Part repayment'],
+    [75, 'credit', 'Murugan (tenant)', '', 15000, 'bank', 'Shop rent'],
+    [40, 'credit', 'Selvi', '', 25000, 'upi', 'Hand loan returned'],
+    [20, 'credit', 'Indian Bank', '', 8400, 'bank', 'FD interest'],
     [6, 'deposit', 'Lakshmi (wife)', 'Post office RD', 10000, 'cash', 'Monthly RD'],
   ])
     addPersonal.run(iso(ago(n)), type, person, place, amount, mode, note, ago(n).getTime(), username)
