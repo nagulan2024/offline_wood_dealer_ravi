@@ -1,11 +1,17 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { Building2, DatabaseBackup, Download, KeyRound, MonitorSmartphone, Plus, Trash2, Upload, UserCog, Sparkles } from 'lucide-react'
-import type { BusinessProfile, Role, User } from '../lib/db'
+import { Building2, CalendarClock, CheckCircle2, DatabaseBackup, Download, AlertTriangle, FileSpreadsheet, FileText, KeyRound, Printer, MonitorSmartphone, Receipt, Plus, Trash2, Upload, UserCog, Sparkles } from 'lucide-react'
+import type { BusinessProfile, DefaultCharges, Role, User } from '../lib/db'
+import { ChargesEditor, chargesError, toLines, type ChargeLine } from '../components/Charges'
 import { useAuth } from '../lib/auth'
 import { api, getToken } from '../lib/api'
 import { mutate, refresh, setBusiness, useBusiness, useStore } from '../lib/store'
-import { downloadBlob } from '../lib/export'
-import { Badge, Field, Modal, PageHeader, useUi } from '../components/ui'
+import { downloadBlob, exportBookExcel, exportBookPDF, printBook } from '../lib/export'
+import { fullReport } from '../lib/fullReport'
+import { readXlsxSheets } from '../lib/readXlsx'
+import { useAllData } from '../lib/data'
+import { isPin, PIN_MSG, pinDigits, rangeLabel, round2 } from '../lib/format'
+import { DateRangePicker, useDateRange } from '../components/Filters'
+import { Badge, Field, Modal, PageHeader, Segmented, useUi } from '../components/ui'
 import { SectionCard } from '../components/Layout'
 
 export function SettingsPage() {
@@ -15,6 +21,7 @@ export function SettingsPage() {
       <PageHeader title="Settings" subtitle={isOwner ? 'Business details, users, backup and security' : 'Your account'} />
       <div className="grid xl:grid-cols-2 gap-5 items-start">
         {isOwner && <BusinessCard />}
+        {isOwner && <ChargesCard />}
         <PasswordCard />
         {isOwner && <UsersCard />}
         {isOwner && <BackupCard />}
@@ -82,6 +89,52 @@ function BusinessCard() {
   )
 }
 
+/** Charges filled in on every new sale and purchase bill. The amount can be left empty and typed on the bill. */
+function ChargesCard() {
+  const { toast } = useUi()
+  const [f, setF] = useState<{ sales: ChargeLine[]; purchases: ChargeLine[] } | null>(null)
+  const [err, setErr] = useState('')
+  useEffect(() => {
+    api<DefaultCharges>('/settings/charges')
+      .then((d) => setF({ sales: toLines(d.sales), purchases: toLines(d.purchases) }))
+      .catch(() => {})
+  }, [])
+  if (!f) return null
+  const out = (l: ChargeLine[]) => l.filter((c) => c.label.trim()).map((c) => ({ label: c.label.trim(), amount: round2(Number(c.amount) || 0), sign: c.sign }))
+  const save = async (e: FormEvent) => {
+    e.preventDefault()
+    setErr('')
+    const problem = chargesError(f.sales) || chargesError(f.purchases)
+    if (problem) return setErr(problem)
+    try {
+      const d = await api<DefaultCharges>('/settings/charges', { method: 'PUT', body: { sales: out(f.sales), purchases: out(f.purchases) } })
+      setF({ sales: toLines(d.sales), purchases: toLines(d.purchases) })
+      toast('Default charges saved')
+    } catch (e2) {
+      setErr((e2 as Error).message)
+    }
+  }
+  return (
+    <SectionCard>
+      <CardHead icon={<Receipt size={20} />} title="Default charges" text="Filled in on every new bill. Add puts the amount on the bill, Deduct takes it off. Leave the amount empty to type it on each bill." />
+      <form onSubmit={save} className="px-4 sm:px-5 pb-5 space-y-4">
+        <div>
+          <div className="label">Sales bills</div>
+          <ChargesEditor lines={f.sales} onChange={(sales) => setF({ ...f, sales })} idPrefix="def-sales" />
+        </div>
+        <div>
+          <div className="label">Purchase bills</div>
+          <ChargesEditor lines={f.purchases} onChange={(purchases) => setF({ ...f, purchases })} idPrefix="def-purchases" />
+        </div>
+        {err && <div className="text-sm text-red-700 bg-red-50 rounded-xl px-3 py-2">{err}</div>}
+        <div className="flex justify-end">
+          <button className="btn-primary">Save default charges</button>
+        </div>
+      </form>
+    </SectionCard>
+  )
+}
+
 function PasswordCard() {
   const { user } = useAuth()
   const { toast } = useUi()
@@ -90,7 +143,7 @@ function PasswordCard() {
   const save = async (e: FormEvent) => {
     e.preventDefault()
     setErr('')
-    if (f.next.length < 6) return setErr('New password must be at least 6 characters')
+    if (!isPin(f.next)) return setErr(`New ${PIN_MSG.toLowerCase()}`)
     if (f.next !== f.confirm) return setErr('New passwords do not match')
     try {
       await api('/me/password', { body: { current: f.current, next: f.next } })
@@ -105,13 +158,13 @@ function PasswordCard() {
       <CardHead icon={<KeyRound size={20} />} title="My account" text={`Signed in as ${user?.username} (${user?.role}). Change your password here.`} />
       <form onSubmit={save} className="px-4 sm:px-5 pb-5 grid sm:grid-cols-3 gap-4">
         <Field label="Current password">
-          <input className="input" type="password" value={f.current} onChange={(e) => setF({ ...f, current: e.target.value })} autoComplete="current-password" required />
+          <input className="input" type="password" inputMode="numeric" value={f.current} onChange={(e) => setF({ ...f, current: e.target.value })} autoComplete="current-password" required />
         </Field>
-        <Field label="New password">
-          <input className="input" type="password" value={f.next} onChange={(e) => setF({ ...f, next: e.target.value })} autoComplete="new-password" required />
+        <Field label="New password (4 digits)">
+          <input className="input" type="password" inputMode="numeric" maxLength={4} pattern="\d{4}" title="4-digit number" placeholder="4 digits" value={f.next} onChange={(e) => setF({ ...f, next: pinDigits(e.target.value) })} autoComplete="new-password" required />
         </Field>
         <Field label="Confirm new">
-          <input className="input" type="password" value={f.confirm} onChange={(e) => setF({ ...f, confirm: e.target.value })} autoComplete="new-password" required />
+          <input className="input" type="password" inputMode="numeric" maxLength={4} pattern="\d{4}" title="4-digit number" placeholder="4 digits" value={f.confirm} onChange={(e) => setF({ ...f, confirm: pinDigits(e.target.value) })} autoComplete="new-password" required />
         </Field>
         {err && <div className="sm:col-span-3 text-sm text-red-700 bg-red-50 rounded-xl px-3 py-2">{err}</div>}
         <div className="sm:col-span-3 flex justify-end">
@@ -207,7 +260,7 @@ function UserForm({ onClose, onSaved }: { onClose: () => void; onSaved: () => vo
   const save = async (e: FormEvent) => {
     e.preventDefault()
     if (!/^[a-z0-9._-]{3,}$/i.test(f.username)) return setErr('Username: at least 3 letters or numbers, no spaces')
-    if (f.password.length < 6) return setErr('Password must be at least 6 characters')
+    if (!isPin(f.password)) return setErr(PIN_MSG)
     try {
       await api('/users', { body: f })
       toast(`${f.fullName} can now sign in`)
@@ -241,8 +294,8 @@ function UserForm({ onClose, onSaved }: { onClose: () => void; onSaved: () => vo
         <Field label="Username">
           <input className="input" value={f.username} onChange={(e) => setF({ ...f, username: e.target.value })} autoCapitalize="none" required />
         </Field>
-        <Field label="Password">
-          <input className="input" type="text" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} required />
+        <Field label="Password (4 digits)">
+          <input className="input" type="text" inputMode="numeric" maxLength={4} pattern="\d{4}" title="4-digit number" placeholder="4 digits" value={f.password} onChange={(e) => setF({ ...f, password: pinDigits(e.target.value) })} required />
         </Field>
         <Field label="Role">
           <select className="input" value={f.role} onChange={(e) => setF({ ...f, role: e.target.value as Role })}>
@@ -261,7 +314,7 @@ function ResetForm({ user, onClose }: { user: User; onClose: () => void }) {
   const [pw, setPw] = useState('')
   const save = async (e: FormEvent) => {
     e.preventDefault()
-    if (pw.length < 6) return toast('Password must be at least 6 characters', 'error')
+    if (!isPin(pw)) return toast(PIN_MSG, 'error')
     try {
       await api(`/users/${user.id}`, { method: 'PUT', body: { password: pw } })
       toast(`Password reset for ${user.fullName}`)
@@ -288,8 +341,8 @@ function ResetForm({ user, onClose }: { user: User; onClose: () => void }) {
       }
     >
       <form id="reset-form" onSubmit={save}>
-        <Field label="New password" hint="Tell the user their new password. They can change it from Settings.">
-          <input className="input" type="text" value={pw} onChange={(e) => setPw(e.target.value)} autoFocus required />
+        <Field label="New password (4 digits)" hint="Tell the user their new password. They can change it from Settings.">
+          <input className="input" type="text" inputMode="numeric" maxLength={4} pattern="\d{4}" title="4-digit number" placeholder="4 digits" value={pw} onChange={(e) => setPw(pinDigits(e.target.value))} autoFocus required />
         </Field>
       </form>
     </Modal>
@@ -322,7 +375,8 @@ function BackupCard() {
     try {
       let data: unknown
       try {
-        data = JSON.parse(await file.text())
+        // Excel backups (.xlsx) are read here and sent as their sheets; older backups are JSON.
+        data = /\.xlsx$/i.test(file.name) ? { format: 'sheets', sheets: await readXlsxSheets(file) } : JSON.parse(await file.text())
       } catch {
         throw new Error('This file is not a valid backup.')
       }
@@ -355,21 +409,23 @@ function BackupCard() {
               try {
                 const res = await fetch('./api/backup', { headers: { Authorization: `Bearer ${getToken()}` } })
                 if (!res.ok) throw new Error('Backup failed')
-                downloadBlob(await res.blob(), `wood-dealer-backup-${new Date().toISOString().slice(0, 10)}.json`)
-                toast('Backup file downloaded')
+                downloadBlob(await res.blob(), `wood-dealer-backup-${new Date().toISOString().slice(0, 10)}.xlsx`)
+                toast('Backup downloaded as an Excel file')
                 refresh()
               } catch (e) {
                 toast((e as Error).message, 'error')
               }
             }}
           >
-            <Download size={16} /> Download backup
+            <Download size={16} /> Download backup (Excel)
           </button>
           <button className="btn-secondary" onClick={() => fileRef.current?.click()}>
             <Upload size={16} /> Restore from file
           </button>
-          <input ref={fileRef} type="file" accept="application/json,.json" className="hidden" onChange={(e) => onRestore(e.target.files?.[0])} />
+          <input ref={fileRef} type="file" accept=".xlsx,.json,application/json,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" className="hidden" onChange={(e) => onRestore(e.target.files?.[0])} />
         </div>
+        <AutoBackup />
+        <FullReport />
         <div className="border-t border-slate-100 pt-4 flex flex-wrap gap-2">
           {empty && (
             <button
@@ -412,6 +468,171 @@ function BackupCard() {
         </div>
       </div>
     </SectionCard>
+  )
+}
+
+type Every = 'off' | 'daily' | 'weekly' | '2weeks' | '4weeks'
+interface AutoStatus {
+  every: Every
+  folder: string
+  keep: number
+  defaultFolder: string
+  nextAt: number | null
+  last: { at?: number; file?: string; reason?: string; size?: number; error?: string; errorAt?: number } | null
+}
+const EVERY: { value: Every; label: string }[] = [
+  { value: 'off', label: 'Off' },
+  { value: 'daily', label: 'Daily' },
+  { value: 'weekly', label: '1 week' },
+  { value: '2weeks', label: '2 weeks' },
+  { value: '4weeks', label: '4 weeks' },
+]
+const when = (ms?: number | null) => (ms ? new Date(ms).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : '')
+
+/** Automatic backup to a folder on the main computer (pen drive, Google Drive or OneDrive folder) on a schedule. */
+function AutoBackup() {
+  const { toast } = useUi()
+  const [s, setS] = useState<AutoStatus>()
+  const [f, setF] = useState({ every: 'off' as Every, folder: '', keep: 10 })
+  const [busy, setBusy] = useState('')
+  const [err, setErr] = useState('')
+  const load = (x: AutoStatus) => {
+    setS(x)
+    setF({ every: x.every, folder: x.folder, keep: x.keep })
+  }
+  useEffect(() => {
+    api<AutoStatus>('/auto-backup').then(load).catch(() => {})
+  }, [])
+  const dirty = !!s && (f.every !== s.every || f.folder !== s.folder || f.keep !== s.keep)
+  const save = async () => {
+    setBusy('save')
+    setErr('')
+    try {
+      load(await api<AutoStatus>('/auto-backup', { method: 'PUT', body: f }))
+      toast(f.every === 'off' ? 'Automatic backup turned off' : `Automatic backup: ${f.every === 'daily' ? 'every day' : `every ${EVERY.find((e) => e.value === f.every)!.label}`}`)
+    } catch (e) {
+      setErr((e as Error).message)
+    }
+    setBusy('')
+  }
+  const runNow = async () => {
+    setBusy('run')
+    setErr('')
+    try {
+      if (dirty) await api('/auto-backup', { method: 'PUT', body: f })
+      load(await api<AutoStatus>('/auto-backup/run', { body: {} }))
+      toast('Backup saved in the folder')
+      refresh()
+    } catch (e) {
+      setErr((e as Error).message)
+      api<AutoStatus>('/auto-backup').then(setS).catch(() => {})
+    }
+    setBusy('')
+  }
+  if (!s) return null
+  const last = s.last
+  const failed = last?.error && (!last.at || (last.errorAt || 0) > last.at)
+  return (
+    <div className="rounded-2xl border border-slate-200 p-3 sm:p-4">
+      <div className="flex items-center gap-2 font-semibold text-slate-900">
+        <CalendarClock size={18} className="text-brand-700" /> Automatic backup
+      </div>
+      <p className="text-xs text-slate-500 mt-0.5 mb-3">
+        Saves a backup Excel file (.xlsx) to a folder on this computer by itself. Use a pen drive, or your Google Drive or OneDrive folder so a copy also goes online. It runs when the app starts and while it is open whenever a backup is due.
+      </p>
+      <div className="grid sm:grid-cols-6 gap-3">
+        <div className="sm:col-span-6">
+          <span className="label">How often</span>
+          <Segmented value={f.every} onChange={(every) => setF({ ...f, every })} options={EVERY} />
+        </div>
+        <Field label="Save in folder" className="sm:col-span-4" hint={<>For example E:\WoodBackup (pen drive) or C:\Users\Ravi\Google Drive\WoodBackup. Leave as it is to use {s.defaultFolder || 'the backups folder'}.</>}>
+          <input className="input font-mono text-sm" value={f.folder} onChange={(e) => setF({ ...f, folder: e.target.value })} placeholder={s.defaultFolder} spellCheck={false} />
+        </Field>
+        <Field label="Keep the last" className="sm:col-span-2">
+          <select className="input" value={f.keep} onChange={(e) => setF({ ...f, keep: Number(e.target.value) })}>
+            {[3, 5, 10, 20, 30, 52, 100].map((n) => (
+              <option key={n} value={n}>
+                {n} backups
+              </option>
+            ))}
+          </select>
+        </Field>
+      </div>
+      <div className="mt-3 rounded-xl bg-slate-50 p-3 text-sm text-slate-600 space-y-1">
+        {failed ? (
+          <div className="flex items-start gap-2 text-red-700">
+            <AlertTriangle size={16} className="shrink-0 mt-0.5" /> Last try failed on {when(last!.errorAt)}: {last!.error}
+          </div>
+        ) : last?.at ? (
+          <div className="flex items-start gap-2">
+            <CheckCircle2 size={16} className="shrink-0 mt-0.5 text-brand-700" />
+            <span>
+              Last backup <b className="text-slate-900">{when(last.at)}</b>
+              <span className="block text-xs text-slate-500 break-all">{last.file}</span>
+            </span>
+          </div>
+        ) : (
+          <div>No automatic backup yet.</div>
+        )}
+        <div>
+          Next backup: <b className="text-slate-900">{s.every === 'off' ? 'Off' : s.nextAt && s.nextAt > Date.now() ? when(s.nextAt) : 'Within a few minutes'}</b>
+        </div>
+      </div>
+      {err && <div className="mt-3 text-sm text-red-700 bg-red-50 rounded-xl px-3 py-2">{err}</div>}
+      <div className="mt-3 flex flex-wrap gap-2">
+        <button className="btn-primary" disabled={!dirty || !!busy} onClick={save}>
+          {busy === 'save' ? 'Saving…' : 'Save setting'}
+        </button>
+        <button className="btn-secondary" disabled={!!busy} onClick={runNow}>
+          <DatabaseBackup size={16} /> {busy === 'run' ? 'Backing up…' : 'Back up now'}
+        </button>
+      </div>
+    </div>
+  )
+}
+
+/** The whole accounts book (summary, purchases, sales, payments, capital, cash book, parties, banks) as PDF, Excel or print. */
+function FullReport() {
+  const data = useAllData()
+  const { toast } = useUi()
+  const [range, setRange] = useDateRange('all')
+  const [busy, setBusy] = useState('')
+  const run = async (kind: 'pdf' | 'excel' | 'print') => {
+    if (!data) return
+    setBusy(kind)
+    try {
+      const label = rangeLabel(range)
+      const specs = fullReport(data, range, label)
+      const file = `wood-dealer-full-backup-${range.from || 'all'}${range.to ? `-to-${range.to}` : ''}`
+      if (kind === 'pdf') await exportBookPDF(specs, file, 'Full backup report')
+      else if (kind === 'excel') await exportBookExcel(specs, file)
+      else await printBook(specs, 'Full backup report')
+      if (kind !== 'print') toast(kind === 'pdf' ? 'Full backup PDF downloaded' : 'Full backup Excel downloaded')
+    } catch (e) {
+      console.error(e)
+      toast('Could not make the report. Please try again.', 'error')
+    }
+    setBusy('')
+  }
+  return (
+    <div className="rounded-2xl border border-slate-200 p-3 sm:p-4">
+      <div className="font-semibold text-slate-900">Full backup as PDF, Excel or print</div>
+      <p className="text-xs text-slate-500 mt-0.5 mb-3">
+        Everything in one file to read or keep: summary, purchases, sales, bill payments, lorry and labour, capital, cash book, monthly accounts, customers, suppliers and bank accounts. To restore the app later, use the backup file above.
+      </p>
+      <div className="flex flex-wrap items-center gap-2">
+        <DateRangePicker value={range} onChange={setRange} />
+        <button className="btn-secondary" disabled={!data || !!busy} onClick={() => run('pdf')}>
+          <FileText size={16} className="text-red-600" /> {busy === 'pdf' ? 'Preparing…' : 'PDF'}
+        </button>
+        <button className="btn-secondary" disabled={!data || !!busy} onClick={() => run('excel')}>
+          <FileSpreadsheet size={16} className="text-brand-700" /> {busy === 'excel' ? 'Preparing…' : 'Excel'}
+        </button>
+        <button className="btn-secondary" disabled={!data || !!busy} onClick={() => run('print')}>
+          <Printer size={16} /> Print
+        </button>
+      </div>
+    </div>
   )
 }
 

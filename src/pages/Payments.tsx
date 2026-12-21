@@ -1,16 +1,19 @@
-import { useMemo, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { HandCoins, Pencil, Plus, Trash2, Truck, Users, Receipt } from 'lucide-react'
-import type { Expense, ExpenseCategory, PayMode } from '../lib/db'
+import type { Expense, ExpenseCategory } from '../lib/db'
 import { api } from '../lib/api'
 import { mutate } from '../lib/store'
 import { matches, sum, useAllData } from '../lib/data'
-import { CATEGORY_LABELS, fmtDate, inRange, MODE_LABELS, money, rangeLabel, round2, today } from '../lib/format'
+import { CATEGORY_LABELS, fmtDate, inRange, money, rangeLabel, round2, today } from '../lib/format'
 import { useAuth } from '../lib/auth'
 import { Badge, EmptyState, Field, Modal, PageHeader, Segmented, StatCard, useUi, type Tone } from '../components/ui'
 import { DataTable, type Column } from '../components/DataTable'
 import { DateRangePicker, SearchBox, Toolbar, useDateRange } from '../components/Filters'
 import { ExportMenu } from '../components/ExportMenu'
 import { SectionCard } from '../components/Layout'
+import { PayBadge, PaySelect } from '../components/Bank'
+import { CASH, payLabel, type PayChoice } from '../lib/banks'
 
 const CAT_TONE: Record<ExpenseCategory, Tone> = { lorry: 'blue', labour: 'amber', other: 'violet' }
 
@@ -21,7 +24,12 @@ export function PaymentsPage() {
   const [range, setRange] = useDateRange('month')
   const [q, setQ] = useState('')
   const [cat, setCat] = useState<'all' | ExpenseCategory>('all')
-  const [editing, setEditing] = useState<Expense | null | undefined>(undefined)
+  const [params, setParams] = useSearchParams()
+  // "+ Payment" on the dashboards opens the form straight away.
+  const [editing, setEditing] = useState<Expense | null | undefined>(() => (params.get('new') ? null : undefined))
+  useEffect(() => {
+    if (params.get('new')) setParams({}, { replace: true })
+  }, [params, setParams])
 
   const inPeriod = useMemo(() => (data?.expenses || []).filter((e) => inRange(e.date, range) && matches(q, e.paidTo, e.notes, e.vehicleNo)), [data, range, q])
   const rows = cat === 'all' ? inPeriod : inPeriod.filter((e) => e.category === cat)
@@ -43,7 +51,7 @@ export function PaymentsPage() {
     { key: 'date', header: 'Date', cell: (r) => fmtDate(r.date), mobile: 'subtitle' },
     { key: 'cat', header: 'Type', cell: (r) => <Badge tone={CAT_TONE[r.category]}>{CATEGORY_LABELS[r.category]}</Badge>, mobile: 'subtitle' },
     { key: 'to', header: 'Paid to', cell: (r) => <span className="font-semibold text-slate-900">{r.paidTo}</span>, mobile: 'title' },
-    { key: 'mode', header: 'Mode', cell: (r) => MODE_LABELS[r.mode], mobile: 'detail' },
+    { key: 'mode', header: 'Paid by', cell: (r) => <PayBadge mode={r.mode} accountId={r.bankAccountId} />, mobile: 'detail' },
     { key: 'vehicle', header: 'Vehicle', cell: (r) => r.vehicleNo || '—', mobile: 'detail' },
     { key: 'notes', header: 'Note', cell: (r) => <span className="text-slate-500 max-w-[240px] truncate inline-block align-bottom">{r.notes || '—'}</span>, mobile: 'detail' },
     { key: 'amount', header: 'Amount', cell: (r) => <span className="font-semibold">{money(r.amount)}</span>, align: 'right', mobile: 'value' },
@@ -66,7 +74,7 @@ export function PaymentsPage() {
                   { header: 'Date', value: (r) => r.date, type: 'date' },
                   { header: 'Type', value: (r) => CATEGORY_LABELS[r.category] },
                   { header: 'Paid to', value: (r) => r.paidTo },
-                  { header: 'Mode', value: (r) => MODE_LABELS[r.mode] },
+                  { header: 'Paid by', value: (r) => payLabel(r.mode, r.bankAccountId, data?.bankAccounts) },
                   { header: 'Vehicle', value: (r) => r.vehicleNo || '' },
                   { header: 'Note', value: (r) => r.notes || '' },
                   { header: 'Amount', value: (r) => r.amount, type: 'money' },
@@ -135,10 +143,10 @@ function ExpenseForm({ expense, onClose, defaultCategory }: { expense: Expense |
     category: expense?.category || defaultCategory,
     paidTo: expense?.paidTo || '',
     amount: expense ? String(expense.amount) : '',
-    mode: (expense?.mode || 'cash') as PayMode,
     vehicleNo: expense?.vehicleNo || '',
     notes: expense?.notes || '',
   })
+  const [pay, setPay] = useState<PayChoice>(expense ? { mode: expense.mode, bankAccountId: expense.bankAccountId } : CASH)
   const [err, setErr] = useState('')
   const names = [...new Set((data?.expenses || []).map((e) => e.paidTo))]
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => setF({ ...f, [k]: e.target.value })
@@ -147,7 +155,7 @@ function ExpenseForm({ expense, onClose, defaultCategory }: { expense: Expense |
     const amount = round2(Number(f.amount) || 0)
     if (!f.paidTo.trim()) return setErr('Enter who was paid')
     if (amount <= 0) return setErr('Amount must be more than 0')
-    const row = { date: f.date, category: f.category, paidTo: f.paidTo.trim(), amount, mode: f.mode, vehicleNo: f.vehicleNo.trim().toUpperCase(), notes: f.notes.trim() }
+    const row = { date: f.date, category: f.category, paidTo: f.paidTo.trim(), amount, mode: pay.mode, bankAccountId: pay.bankAccountId ?? null, vehicleNo: f.vehicleNo.trim().toUpperCase(), notes: f.notes.trim() }
     try {
       await mutate(() => (expense?.id ? api(`/expenses/${expense.id}`, { method: 'PUT', body: row }) : api('/expenses', { body: row })))
       toast(expense?.id ? 'Payment updated' : 'Payment saved')
@@ -202,18 +210,10 @@ function ExpenseForm({ expense, onClose, defaultCategory }: { expense: Expense |
             ))}
           </datalist>
         </Field>
-        <Field label="Cash / bank">
-          <select className="input" value={f.mode} onChange={set('mode')}>
-            {Object.entries(MODE_LABELS).map(([k, v]) => (
-              <option key={k} value={k}>
-                {v}
-              </option>
-            ))}
-          </select>
-        </Field>
-        <Field label="Vehicle no">
+        <Field label="Vehicle no" className="col-span-2">
           <input className="input uppercase" value={f.vehicleNo} onChange={set('vehicleNo')} placeholder="Optional" />
         </Field>
+        <PaySelect className="col-span-2" label="Paid from (cash / bank)" value={pay} onChange={setPay} />
         <Field label="Note / details" className="col-span-2">
           <textarea className="input" rows={2} value={f.notes} onChange={set('notes')} placeholder="e.g. Trip from Salem, 6 workers loading" />
         </Field>

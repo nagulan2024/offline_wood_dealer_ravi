@@ -1,6 +1,7 @@
 import type { Trade } from './db'
-import { getBusiness } from './store'
-import { amount, fmtDate, qty } from './format'
+import { getBankAccounts, getBusiness } from './store'
+import { accountDetails, payLabel } from './banks'
+import { amount, fmtDate, kg, qty } from './format'
 
 /** Single bill / voucher as a PDF, for a sale (invoice) or purchase (voucher). */
 export async function billPDF(t: Trade, kind: 'sales' | 'purchases', mode: 'download' | 'print' = 'download') {
@@ -20,11 +21,24 @@ export async function billPDF(t: Trade, kind: 'sales' | 'purchases', mode: 'down
   doc.setFontSize(9).setTextColor(100).text(kind === 'sales' ? 'Bill to' : 'Supplier', 28, 128)
   doc.setFontSize(11).setTextColor(20).setFont('helvetica', 'bold').text(t.partyName, 28, 143)
   doc.setFont('helvetica', 'normal')
-  if (t.vehicleNo) doc.setFontSize(9).text(`Vehicle: ${t.vehicleNo}`, w - 28, 143, { align: 'right' })
+  if (t.vehicleNo) doc.setFontSize(9).text(`Lorry: ${t.vehicleNo}`, w - 28, 143, { align: 'right' })
+  let startY = 160
+  if (t.grossWeight != null) {
+    // Weighbridge line: gross - tare = net
+    const tare = t.tareWeight || 0
+    doc.setFontSize(8.5).setTextColor(90)
+    doc.text(`Weighbridge${t.slipNo ? ` slip ${t.slipNo}` : ''}: gross ${kg(t.grossWeight)} - tare ${kg(tare)} = net ${kg(t.grossWeight - tare)}`, 28, 160)
+    doc.setTextColor(20)
+    startY = 172
+  }
   autoTable(doc, {
-    startY: 160,
+    startY,
     head: [['Item', 'Quantity', 'Rate (Rs)', 'Amount (Rs)']],
-    body: [[t.item || 'Wood', qty(t.quantity, t.unit), `${amount(t.rate)} / ${t.unit}`, amount(t.total)]],
+    // The wood line, then each charge: added (+) or deducted (Less:).
+    body: [
+      [t.item || 'Wood', qty(t.quantity, t.unit), `${amount(t.rate)} / ${t.unit}`, amount(Math.round(t.quantity * t.rate * 100) / 100)],
+      ...(t.charges || []).map((c) => [c.sign === 1 ? `Add: ${c.label}` : `Less: ${c.label}`, '', '', c.sign === 1 ? amount(c.amount) : `- ${amount(c.amount)}`]),
+    ],
     styles: { fontSize: 9, cellPadding: 6 },
     headStyles: { fillColor: [241, 245, 249], textColor: 30 },
     columnStyles: { 1: { halign: 'right' }, 2: { halign: 'right' }, 3: { halign: 'right' } },
@@ -44,6 +58,23 @@ export async function billPDF(t: Trade, kind: 'sales' | 'purchases', mode: 'down
   line('Total', `Rs ${amount(t.total)}`, true)
   line(kind === 'sales' ? 'Received' : 'Paid', `Rs ${amount(t.paid)}`)
   line('Balance', `Rs ${amount(t.balance)}`, true)
+  const accounts = getBankAccounts()
+  const last = t.payments[t.payments.length - 1]
+  if (last) {
+    doc.setFont('helvetica', 'normal').setFontSize(9).setTextColor(90)
+    doc.text(`${kind === 'sales' ? 'Received by' : 'Paid by'}: ${payLabel(last.mode, last.bankAccountId, accounts)}`, 28, y - 18)
+    doc.setTextColor(20)
+  }
+  // On a sales bill, print the dealer's bank details so the customer knows where to pay.
+  const payTo = kind === 'sales' ? accounts.find((a) => a.id === t.bankAccountId) || accounts.find((a) => a.active) : undefined
+  if (payTo) {
+    y += 4
+    doc.setFont('helvetica', 'bold').setFontSize(9).setTextColor(40).text('Bank details for payment', 28, y)
+    doc.setFont('helvetica', 'normal').setTextColor(70)
+    const lines = [payTo.holder && `Name: ${payTo.holder}`, accountDetails(payTo), payTo.upiId && `UPI: ${payTo.upiId}`].filter(Boolean) as string[]
+    doc.text(lines, 28, y + 13, { maxWidth: w - 56 })
+    y += 13 + lines.length * 12
+  }
   if (t.notes) {
     doc.setFont('helvetica', 'normal').setFontSize(9).setTextColor(90)
     doc.text(`Note: ${t.notes}`, 28, y + 6, { maxWidth: w - 56 })

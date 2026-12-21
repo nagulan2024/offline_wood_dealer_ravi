@@ -1,18 +1,30 @@
 import os from 'node:os'
 import express from 'express'
-import { getSetting, nextBillNo, setSetting, toExpense, toParty, toTrade, toUser, tx } from './db.js'
+import { getSetting, nextBillNo, setSetting, toBankAccount, toCapital, toExpense, toParty, toPersonal, toTrade, toUser, tx } from './db.js'
 import { authenticate, createSession, hashPassword, ownerOnly, verifyPassword } from './auth.js'
 import { loadSampleData } from './sample.js'
+import { APP, backupFromSheets, buildBackup, buildBackupXlsx, checkFolder, runBackup, SCHEDULES, status as autoStatus, TABLES } from './autobackup.js'
 
-const APP = 'wood-dealer-manager'
 const KINDS = ['purchases', 'sales']
-const MODES = ['cash', 'bank', 'upi']
+const MODES = ['cash', 'bank', 'upi', 'cheque']
 const CATEGORIES = ['lorry', 'labour', 'other']
+const CAPITAL_TYPES = ['opening', 'add', 'withdraw']
+const PERSONAL_TYPES = ['deposit', 'credit', 'received']
+const MAX_PHOTO = 3 * 1024 * 1024 // characters of the data URL
 const round2 = (n) => Math.round((n + Number.EPSILON) * 100) / 100
+const round3 = (n) => Math.round((n + Number.EPSILON) * 1000) / 1000
 const str = (v, max = 500) => String(v ?? '').trim().slice(0, max)
 const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : NaN)
 const isDate = (v) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)
 const USERNAME = /^[a-z0-9._-]{3,40}$/
+/** Passwords are a 4-digit number (PIN). */
+const PIN = /^\d{4}$/
+const PIN_MSG = 'Password must be a 4-digit number'
+// A 4-digit PIN is easy to guess, so a username is locked for a while after a few wrong tries.
+const MAX_TRIES = 5
+const LOCK_MS = 5 * 60 * 1000
+
+const toPayment = (p) => ({ date: p.date, amount: p.amount, mode: p.mode, bankAccountId: p.bank_account_id ?? undefined, note: p.note || undefined })
 
 class HttpError extends Error {
   constructor(status, message) {
@@ -49,10 +61,19 @@ export function createApp(db, { dbFile = '' } = {}) {
     res.json({ token: createSession(db, id, false), user: toUser(q('SELECT * FROM users WHERE id = ?').get(id)) })
   })
 
+  const failed = new Map() // username -> { count, until }
   app.post('/api/login', (req, res) => {
     const { username, password, remember } = req.body || {}
-    const u = q('SELECT * FROM users WHERE username = ?').get(str(username).toLowerCase())
-    if (!u || !verifyPassword(String(password || ''), u.salt, u.hash)) throw new HttpError(401, 'Wrong username or password')
+    const name = str(username).toLowerCase()
+    const f = failed.get(name)
+    if (f && f.until > Date.now()) throw new HttpError(429, `Too many wrong tries. Try again in ${Math.ceil((f.until - Date.now()) / 60000)} minutes.`)
+    const u = q('SELECT * FROM users WHERE username = ?').get(name)
+    if (!u || !verifyPassword(String(password || ''), u.salt, u.hash)) {
+      const count = (f && f.until > 0 && f.until <= Date.now() ? 0 : f?.count || 0) + 1
+      failed.set(name, { count: count >= MAX_TRIES ? 0 : count, until: count >= MAX_TRIES ? Date.now() + LOCK_MS : 0 })
+      throw new HttpError(401, count >= MAX_TRIES ? 'Too many wrong tries. Try again in 5 minutes.' : 'Wrong username or password')
+    }
+    failed.delete(name)
     if (!u.active) throw new HttpError(403, 'This account is disabled. Ask the owner to enable it.')
     q('DELETE FROM sessions WHERE expires_at < ?').run(Date.now())
     res.json({ token: createSession(db, u.id, !!remember), user: toUser(u) })
@@ -69,7 +90,7 @@ export function createApp(db, { dbFile = '' } = {}) {
     const { current, next } = req.body || {}
     const u = q('SELECT * FROM users WHERE id = ?').get(req.user.id)
     if (!verifyPassword(String(current || ''), u.salt, u.hash)) bad('Current password is wrong')
-    if (String(next || '').length < 6) bad('New password must be at least 6 characters')
+    if (!PIN.test(String(next ?? ''))) bad(`New ${PIN_MSG.toLowerCase()}`)
     const { salt, hash } = hashPassword(String(next))
     q('UPDATE users SET salt = ?, hash = ? WHERE id = ?').run(salt, hash, u.id)
     q('DELETE FROM sessions WHERE user_id = ? AND token != ?').run(u.id, req.token)
@@ -77,16 +98,18 @@ export function createApp(db, { dbFile = '' } = {}) {
   })
 
   /* ---------- all business data in one call ---------- */
-  app.get('/api/data', (_req, res) => res.json(allData()))
+  app.get('/api/data', (req, res) => res.json(allData(req.user.role === 'owner')))
 
-  function allData() {
+  const TRADE_SELECT = 'SELECT t.*, p.name party_name, EXISTS (SELECT 1 FROM trade_photos f WHERE f.trade_id = t.id) has_photo FROM trades t JOIN parties p ON p.id = t.party_id'
+
+  function allData(isOwner) {
     const payments = new Map()
     for (const p of q('SELECT * FROM trade_payments ORDER BY id').all()) {
       if (!payments.has(p.trade_id)) payments.set(p.trade_id, [])
-      payments.get(p.trade_id).push({ date: p.date, amount: p.amount, mode: p.mode, note: p.note || undefined })
+      payments.get(p.trade_id).push(toPayment(p))
     }
     const trades = (kind) =>
-      q('SELECT t.*, p.name party_name FROM trades t JOIN parties p ON p.id = t.party_id WHERE t.kind = ? ORDER BY t.date DESC, t.created_at DESC, t.id DESC')
+      q(`${TRADE_SELECT} WHERE t.kind = ? ORDER BY t.date DESC, t.created_at DESC, t.id DESC`)
         .all(kind)
         .map((t) => toTrade(t, payments.get(t.id) || []))
     return {
@@ -94,6 +117,10 @@ export function createApp(db, { dbFile = '' } = {}) {
       purchases: trades('purchases'),
       sales: trades('sales'),
       expenses: q('SELECT * FROM expenses ORDER BY date DESC, created_at DESC, id DESC').all().map(toExpense),
+      // Capital is the owner's private money: staff do not get it, so they cannot see the cash balance.
+      bankAccounts: q('SELECT * FROM bank_accounts ORDER BY active DESC, id').all().map(toBankAccount),
+      capital: isOwner ? q('SELECT * FROM capital ORDER BY date DESC, created_at DESC, id DESC').all().map(toCapital) : [],
+      personal: isOwner ? q('SELECT * FROM personal ORDER BY date DESC, created_at DESC, id DESC').all().map(toPersonal) : [],
     }
   }
 
@@ -104,6 +131,26 @@ export function createApp(db, { dbFile = '' } = {}) {
     if (!str(b.name)) bad('Business name is required')
     const v = { name: str(b.name, 120), owner: str(b.owner, 120), phone: str(b.phone, 40), address: str(b.address, 300), gstin: str(b.gstin, 30).toUpperCase() }
     setSetting(db, 'business', v)
+    res.json(v)
+  })
+
+  // Charges filled in on every new bill; the owner sets them in Settings.
+  const DEFAULT_CHARGES = {
+    sales: [{ label: 'Driver charges', amount: 0, sign: 1 }],
+    purchases: [{ label: 'Driver charges', amount: 0, sign: -1 }],
+  }
+  app.get('/api/settings/charges', (_req, res) => res.json(getSetting(db, 'defaultCharges', DEFAULT_CHARGES)))
+  app.put('/api/settings/charges', ownerOnly, (req, res) => {
+    const b = req.body || {}
+    const list = (v) => {
+      if (!Array.isArray(v)) bad('Charges must be a list')
+      if (v.length > 10) bad('At most 10 default charges')
+      return v
+        .map((c) => ({ label: str(c?.label, 60), amount: Math.max(0, round2(num(c?.amount || 0)) || 0), sign: Number(c?.sign) === -1 ? -1 : 1 }))
+        .filter((c) => c.label)
+    }
+    const v = { sales: list(b.sales ?? []), purchases: list(b.purchases ?? []) }
+    setSetting(db, 'defaultCharges', v)
     res.json(v)
   })
 
@@ -152,13 +199,17 @@ export function createApp(db, { dbFile = '' } = {}) {
     if (!isDate(b.date)) bad('Date is required')
     const partyName = str(b.partyName, 120)
     if (!partyName) bad(kind === 'sales' ? 'Customer name is required' : 'Supplier name is required')
-    const quantity = num(b.quantity)
+    const w = weighbridgeInput(b)
+    // With weighbridge weights the quantity is the net weight (kg), in the bill's unit.
+    const quantity = w.net !== null ? round3(b.unit === 'ton' ? w.net / 1000 : w.net) : num(b.quantity)
     const rate = num(b.rate)
     const paid = round2(num(b.paid || 0))
     if (!(quantity > 0)) bad('Quantity must be more than 0')
     if (!(rate > 0)) bad('Rate must be more than 0')
     if (!['ton', 'kg'].includes(b.unit)) bad('Unit must be ton or kg')
-    const total = round2(quantity * rate)
+    const charges = chargesInput(b.charges)
+    const total = round2(quantity * rate + charges.reduce((a, c) => a + c.sign * c.amount, 0))
+    if (!(total > 0)) bad('The bill total must be more than 0. Check the deductions.')
     if (Number.isNaN(paid) || paid < 0) bad('Amount paid cannot be negative')
     if (paid > total + 0.004) bad('Amount paid cannot be more than the total')
     return {
@@ -169,12 +220,67 @@ export function createApp(db, { dbFile = '' } = {}) {
       quantity,
       unit: b.unit,
       rate,
+      charges,
       total,
       paid,
       balance: round2(total - paid),
       mode: MODES.includes(b.mode) ? b.mode : 'cash',
+      bank_account_id: bankFor(b),
       notes: str(b.notes, 1000),
+      gross_weight: w.gross,
+      tare_weight: w.tare,
+      slip_no: str(b.slipNo, 40),
+      photo: photoInput(b.slipPhoto),
     }
+  }
+  /** Bill charges: each line adds to (+1) or is deducted from (-1) the bill. Empty lines are dropped. */
+  const chargesInput = (v) => {
+    if (v === undefined || v === null) return []
+    if (!Array.isArray(v)) bad('Charges must be a list')
+    if (v.length > 20) bad('A bill can have at most 20 charges')
+    const out = []
+    for (const c of v) {
+      const amount = round2(num(c?.amount || 0))
+      const label = str(c?.label, 60)
+      if (!amount && !label) continue
+      if (Number.isNaN(amount) || amount < 0) bad('A charge amount cannot be negative')
+      if (!amount) continue
+      if (!label) bad('Give each charge a name, like Driver charges')
+      out.push({ label, amount, sign: Number(c.sign) === -1 ? -1 : 1 })
+    }
+    return out
+  }
+  /** Gross and tare are in kg. Both empty means no weighbridge entry. */
+  const weighbridgeInput = (b) => {
+    const empty = (v) => v === undefined || v === null || v === ''
+    if (empty(b.grossWeight) && empty(b.tareWeight)) return { gross: null, tare: null, net: null }
+    const gross = num(b.grossWeight)
+    const tare = num(b.tareWeight)
+    if (!(gross > 0)) bad('Enter the gross weight (lorry + wood)')
+    if (Number.isNaN(tare) || tare < 0 || empty(b.tareWeight)) bad('Enter the tare weight (empty lorry)')
+    if (gross < tare) bad('Gross weight cannot be less than tare weight')
+    if (gross === tare) bad('Net weight is 0: gross and tare weight are the same')
+    return { gross, tare, net: gross - tare }
+  }
+  /** undefined keeps the current photo, null or '' removes it, a data URL replaces it. */
+  const photoInput = (v) => {
+    if (v === undefined) return undefined
+    if (v === null || v === '') return null
+    if (typeof v !== 'string' || !/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(v)) bad('The slip photo must be a JPEG, PNG or WebP image')
+    if (v.length > MAX_PHOTO) bad('The slip photo is too large')
+    return v
+  }
+  const savePhoto = (tradeId, photo) => {
+    if (photo === undefined) return
+    q('DELETE FROM trade_photos WHERE trade_id = ?').run(tradeId)
+    if (photo) q('INSERT INTO trade_photos (trade_id, data) VALUES (?, ?)').run(tradeId, photo)
+  }
+  /** Bank account for a bank or UPI entry; none for cash. Must be a saved account. */
+  function bankFor(b) {
+    if (!['bank', 'upi', 'cheque'].includes(b.mode) || b.bankAccountId === undefined || b.bankAccountId === null || b.bankAccountId === '') return null
+    const id = Number(b.bankAccountId)
+    if (!q('SELECT id FROM bank_accounts WHERE id = ?').get(id)) bad('That bank account no longer exists. Pick another one.')
+    return id
   }
   const partyFor = (kind, name) => {
     const type = kind === 'sales' ? 'customer' : 'supplier'
@@ -182,10 +288,10 @@ export function createApp(db, { dbFile = '' } = {}) {
     if (found) return found.id
     return Number(q('INSERT INTO parties (type, name, created_at) VALUES (?, ?, ?)').run(type, name, Date.now()).lastInsertRowid)
   }
-  const addPayment = (tradeId, p) => q('INSERT INTO trade_payments (trade_id, date, amount, mode, note) VALUES (?, ?, ?, ?, ?)').run(tradeId, p.date, p.amount, p.mode, p.note || '')
+  const addPayment = (tradeId, p) => q('INSERT INTO trade_payments (trade_id, date, amount, mode, bank_account_id, note) VALUES (?, ?, ?, ?, ?, ?)').run(tradeId, p.date, p.amount, p.mode, p.bank_account_id ?? null, p.note || '')
   const oneTrade = (id) => {
-    const t = q('SELECT t.*, p.name party_name FROM trades t JOIN parties p ON p.id = t.party_id WHERE t.id = ?').get(id)
-    const pays = q('SELECT date, amount, mode, note FROM trade_payments WHERE trade_id = ? ORDER BY id').all(id).map((p) => ({ ...p, note: p.note || undefined }))
+    const t = q(`${TRADE_SELECT} WHERE t.id = ?`).get(id)
+    const pays = q('SELECT * FROM trade_payments WHERE trade_id = ? ORDER BY id').all(id).map(toPayment)
     return toTrade(t, pays)
   }
 
@@ -196,11 +302,12 @@ export function createApp(db, { dbFile = '' } = {}) {
       const partyId = partyFor(kind, t.partyName)
       const billNo = nextBillNo(db, kind)
       const r = q(
-        `INSERT INTO trades (kind, bill_no, date, party_id, item, vehicle_no, quantity, unit, rate, total, paid, balance, mode, notes, created_at, created_by)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      ).run(kind, billNo, t.date, partyId, t.item, t.vehicle_no, t.quantity, t.unit, t.rate, t.total, t.paid, t.balance, t.mode, t.notes, Date.now(), req.user.username)
+        `INSERT INTO trades (kind, bill_no, date, party_id, item, vehicle_no, quantity, unit, rate, charges, total, paid, balance, mode, bank_account_id, notes, gross_weight, tare_weight, slip_no, created_at, created_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).run(kind, billNo, t.date, partyId, t.item, t.vehicle_no, t.quantity, t.unit, t.rate, JSON.stringify(t.charges), t.total, t.paid, t.balance, t.mode, t.bank_account_id, t.notes, t.gross_weight, t.tare_weight, t.slip_no, Date.now(), req.user.username)
       const id = Number(r.lastInsertRowid)
-      if (t.paid > 0) addPayment(id, { date: t.date, amount: t.paid, mode: t.mode })
+      savePhoto(id, t.photo)
+      if (t.paid > 0) addPayment(id, { date: t.date, amount: t.paid, mode: t.mode, bank_account_id: t.bank_account_id })
       return id
     })
     res.json(oneTrade(id))
@@ -214,12 +321,16 @@ export function createApp(db, { dbFile = '' } = {}) {
     tx(db, () => {
       const partyId = partyFor(kind, t.partyName)
       q(
-        `UPDATE trades SET date = ?, party_id = ?, item = ?, vehicle_no = ?, quantity = ?, unit = ?, rate = ?, total = ?, paid = ?, balance = ?, mode = ?, notes = ?, updated_at = ? WHERE id = ?`,
-      ).run(t.date, partyId, t.item, t.vehicle_no, t.quantity, t.unit, t.rate, t.total, t.paid, t.balance, t.mode, t.notes, Date.now(), cur.id)
+        `UPDATE trades SET date = ?, party_id = ?, item = ?, vehicle_no = ?, quantity = ?, unit = ?, rate = ?, charges = ?, total = ?, paid = ?, balance = ?, mode = ?, bank_account_id = ?, notes = ?, gross_weight = ?, tare_weight = ?, slip_no = ?, updated_at = ? WHERE id = ?`,
+      ).run(t.date, partyId, t.item, t.vehicle_no, t.quantity, t.unit, t.rate, JSON.stringify(t.charges), t.total, t.paid, t.balance, t.mode, t.bank_account_id, t.notes, t.gross_weight, t.tare_weight, t.slip_no, Date.now(), cur.id)
+      savePhoto(cur.id, t.photo)
       // Keep the payment history adding up to the paid amount.
       const sumPaid = q('SELECT COALESCE(SUM(amount), 0) s FROM trade_payments WHERE trade_id = ?').get(cur.id).s
       const diff = round2(t.paid - sumPaid)
-      if (Math.abs(diff) > 0.004) addPayment(cur.id, { date: today(), amount: diff, mode: t.mode, note: 'Adjusted on edit' })
+      if (Math.abs(diff) > 0.004) addPayment(cur.id, { date: today(), amount: diff, mode: t.mode, bank_account_id: t.bank_account_id, note: 'Adjusted on edit' })
+      // A bill whose single payment was made with the bill follows the bill's mode and bank when edited.
+      const pays = q('SELECT id FROM trade_payments WHERE trade_id = ?').all(cur.id)
+      if (pays.length === 1) q('UPDATE trade_payments SET mode = ?, bank_account_id = ? WHERE id = ?').run(t.mode, t.bank_account_id, pays[0].id)
     })
     res.json(oneTrade(cur.id))
   })
@@ -236,9 +347,17 @@ export function createApp(db, { dbFile = '' } = {}) {
     tx(db, () => {
       const paid = round2(cur.paid + amount)
       q('UPDATE trades SET paid = ?, balance = ?, updated_at = ? WHERE id = ?').run(paid, round2(cur.total - paid), Date.now(), cur.id)
-      addPayment(cur.id, { date: b.date, amount, mode: MODES.includes(b.mode) ? b.mode : 'cash', note: str(b.note, 300) })
+      const mode = MODES.includes(b.mode) ? b.mode : 'cash'
+      addPayment(cur.id, { date: b.date, amount, mode, bank_account_id: bankFor({ ...b, mode }), note: str(b.note, 300) })
     })
     res.json(oneTrade(cur.id))
+  })
+
+  app.get('/api/trades/:kind/:id/photo', (req, res) => {
+    const kind = kindParam(req)
+    const row = q('SELECT f.data FROM trade_photos f JOIN trades t ON t.id = f.trade_id WHERE t.id = ? AND t.kind = ?').get(Number(req.params.id), kind)
+    if (!row) throw new HttpError(404, 'No slip photo')
+    res.json({ data: row.data })
   })
 
   app.delete('/api/trades/:kind/:id', ownerOnly, (req, res) => {
@@ -255,22 +374,119 @@ export function createApp(db, { dbFile = '' } = {}) {
     if (!paidTo) bad('Enter who was paid')
     const amount = round2(num(b.amount))
     if (!(amount > 0)) bad('Amount must be more than 0')
-    return { date: b.date, category: b.category, paid_to: paidTo, amount, mode: MODES.includes(b.mode) ? b.mode : 'cash', vehicle_no: str(b.vehicleNo, 30).toUpperCase(), notes: str(b.notes, 1000) }
+    return { date: b.date, category: b.category, paid_to: paidTo, amount, mode: MODES.includes(b.mode) ? b.mode : 'cash', bank_account_id: bankFor(b), vehicle_no: str(b.vehicleNo, 30).toUpperCase(), notes: str(b.notes, 1000) }
   }
   app.post('/api/expenses', (req, res) => {
     const e = expenseInput(req.body || {})
-    const r = q('INSERT INTO expenses (date, category, paid_to, amount, mode, vehicle_no, notes, created_at, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(e.date, e.category, e.paid_to, e.amount, e.mode, e.vehicle_no, e.notes, Date.now(), req.user.username)
+    const r = q('INSERT INTO expenses (date, category, paid_to, amount, mode, bank_account_id, vehicle_no, notes, created_at, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(e.date, e.category, e.paid_to, e.amount, e.mode, e.bank_account_id, e.vehicle_no, e.notes, Date.now(), req.user.username)
     res.json(toExpense(q('SELECT * FROM expenses WHERE id = ?').get(r.lastInsertRowid)))
   })
   app.put('/api/expenses/:id', (req, res) => {
     const id = Number(req.params.id)
     if (!q('SELECT id FROM expenses WHERE id = ?').get(id)) throw new HttpError(404, 'Not found')
     const e = expenseInput(req.body || {})
-    q('UPDATE expenses SET date = ?, category = ?, paid_to = ?, amount = ?, mode = ?, vehicle_no = ?, notes = ? WHERE id = ?').run(e.date, e.category, e.paid_to, e.amount, e.mode, e.vehicle_no, e.notes, id)
+    q('UPDATE expenses SET date = ?, category = ?, paid_to = ?, amount = ?, mode = ?, bank_account_id = ?, vehicle_no = ?, notes = ? WHERE id = ?').run(e.date, e.category, e.paid_to, e.amount, e.mode, e.bank_account_id, e.vehicle_no, e.notes, id)
     res.json(toExpense(q('SELECT * FROM expenses WHERE id = ?').get(id)))
   })
   app.delete('/api/expenses/:id', ownerOnly, (req, res) => {
     q('DELETE FROM expenses WHERE id = ?').run(Number(req.params.id))
+    res.json({ ok: true })
+  })
+
+  /* ---------- personal transactions (owner) ---------- */
+  const personalInput = (b) => {
+    if (!isDate(b.date)) bad('Date is required')
+    if (!PERSONAL_TYPES.includes(b.type)) bad('Choose deposit, credit or money received')
+    const amount = round2(num(b.amount))
+    if (!(amount > 0)) bad('Amount must be more than 0')
+    const person = str(b.person, 120)
+    if (!person) bad('Enter the person name')
+    return { date: b.date, type: b.type, person, place: str(b.place, 120), amount, mode: MODES.includes(b.mode) ? b.mode : 'cash', bank_account_id: bankFor(b), notes: str(b.notes, 1000) }
+  }
+  app.post('/api/personal', ownerOnly, (req, res) => {
+    const p = personalInput(req.body || {})
+    const r = q('INSERT INTO personal (date, type, person, place, amount, mode, bank_account_id, notes, created_at, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(p.date, p.type, p.person, p.place, p.amount, p.mode, p.bank_account_id, p.notes, Date.now(), req.user.username)
+    res.json(toPersonal(q('SELECT * FROM personal WHERE id = ?').get(r.lastInsertRowid)))
+  })
+  app.put('/api/personal/:id', ownerOnly, (req, res) => {
+    const id = Number(req.params.id)
+    if (!q('SELECT id FROM personal WHERE id = ?').get(id)) throw new HttpError(404, 'Not found')
+    const p = personalInput(req.body || {})
+    q('UPDATE personal SET date = ?, type = ?, person = ?, place = ?, amount = ?, mode = ?, bank_account_id = ?, notes = ? WHERE id = ?').run(p.date, p.type, p.person, p.place, p.amount, p.mode, p.bank_account_id, p.notes, id)
+    res.json(toPersonal(q('SELECT * FROM personal WHERE id = ?').get(id)))
+  })
+  app.delete('/api/personal/:id', ownerOnly, (req, res) => {
+    q('DELETE FROM personal WHERE id = ?').run(Number(req.params.id))
+    res.json({ ok: true })
+  })
+
+  /* ---------- capital (owner) ---------- */
+  const capitalInput = (b, id = 0) => {
+    if (!isDate(b.date)) bad('Date is required')
+    if (!CAPITAL_TYPES.includes(b.type)) bad('Choose opening capital, add capital or withdraw capital')
+    const amount = round2(num(b.amount))
+    if (!(amount > 0)) bad('Amount must be more than 0')
+    const mode = MODES.includes(b.mode) ? b.mode : 'cash'
+    const bank = mode === 'cash' ? null : bankFor(b)
+    // One opening capital for cash and one for each bank account, so each shows its own starting amount.
+    if (b.type === 'opening' && q("SELECT id FROM capital WHERE type = 'opening' AND id != ? AND (CASE WHEN mode = 'cash' THEN 0 ELSE IFNULL(bank_account_id, -1) END) = ?").get(id, mode === 'cash' ? 0 : (bank ?? -1)))
+      bad(mode === 'cash' ? 'Opening capital in cash is already entered. Edit it, or use Add capital.' : 'Opening capital for this account is already entered. Edit it, or use Add capital.')
+    return { date: b.date, type: b.type, person: str(b.person, 120), amount, mode, bank_account_id: bank, notes: str(b.notes, 1000) }
+  }
+  app.post('/api/capital', ownerOnly, (req, res) => {
+    const c = capitalInput(req.body || {})
+    const r = q('INSERT INTO capital (date, type, person, amount, mode, bank_account_id, notes, created_at, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(c.date, c.type, c.person, c.amount, c.mode, c.bank_account_id, c.notes, Date.now(), req.user.username)
+    res.json(toCapital(q('SELECT * FROM capital WHERE id = ?').get(r.lastInsertRowid)))
+  })
+  app.put('/api/capital/:id', ownerOnly, (req, res) => {
+    const id = Number(req.params.id)
+    if (!q('SELECT id FROM capital WHERE id = ?').get(id)) throw new HttpError(404, 'Not found')
+    const c = capitalInput(req.body || {}, id)
+    q('UPDATE capital SET date = ?, type = ?, person = ?, amount = ?, mode = ?, bank_account_id = ?, notes = ? WHERE id = ?').run(c.date, c.type, c.person, c.amount, c.mode, c.bank_account_id, c.notes, id)
+    res.json(toCapital(q('SELECT * FROM capital WHERE id = ?').get(id)))
+  })
+  app.delete('/api/capital/:id', ownerOnly, (req, res) => {
+    q('DELETE FROM capital WHERE id = ?').run(Number(req.params.id))
+    res.json({ ok: true })
+  })
+
+  /* ---------- bank accounts ---------- */
+  const bankInput = (b) => {
+    const bankName = str(b.bankName, 80)
+    if (!bankName) bad('Bank name is required')
+    const ifsc = str(b.ifsc, 11).toUpperCase().replace(/\s/g, '')
+    if (ifsc && !/^[A-Z]{4}0[A-Z0-9]{6}$/.test(ifsc)) bad('IFSC should look like SBIN0001234 (11 letters and numbers)')
+    const logo = b.logo ? String(b.logo) : ''
+    if (logo && (!/^data:image\/(png|jpeg|webp|svg\+xml);base64,[A-Za-z0-9+/=]+$/.test(logo) || logo.length > 400000)) bad('The logo must be a small PNG, JPEG, WebP or SVG image')
+    return {
+      bank: /^[a-z0-9]{1,20}$/.test(b.bank) ? b.bank : 'other',
+      bank_name: bankName,
+      holder: str(b.holder, 120),
+      account_no: str(b.accountNo, 30).replace(/\s/g, ''),
+      ifsc,
+      branch: str(b.branch, 120),
+      upi_id: str(b.upiId, 80),
+      logo,
+      active: b.active === false ? 0 : 1,
+    }
+  }
+  app.post('/api/bank-accounts', ownerOnly, (req, res) => {
+    const a = bankInput(req.body || {})
+    const r = q('INSERT INTO bank_accounts (bank, bank_name, holder, account_no, ifsc, branch, upi_id, logo, active, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(a.bank, a.bank_name, a.holder, a.account_no, a.ifsc, a.branch, a.upi_id, a.logo, a.active, Date.now())
+    res.json(toBankAccount(q('SELECT * FROM bank_accounts WHERE id = ?').get(r.lastInsertRowid)))
+  })
+  app.put('/api/bank-accounts/:id', ownerOnly, (req, res) => {
+    const id = Number(req.params.id)
+    if (!q('SELECT id FROM bank_accounts WHERE id = ?').get(id)) throw new HttpError(404, 'Not found')
+    const a = bankInput(req.body || {})
+    q('UPDATE bank_accounts SET bank = ?, bank_name = ?, holder = ?, account_no = ?, ifsc = ?, branch = ?, upi_id = ?, logo = ?, active = ? WHERE id = ?').run(a.bank, a.bank_name, a.holder, a.account_no, a.ifsc, a.branch, a.upi_id, a.logo, a.active, id)
+    res.json(toBankAccount(q('SELECT * FROM bank_accounts WHERE id = ?').get(id)))
+  })
+  app.delete('/api/bank-accounts/:id', ownerOnly, (req, res) => {
+    const id = Number(req.params.id)
+    const used = ['trades', 'trade_payments', 'expenses', 'capital', 'personal'].reduce((n, t) => n + q(`SELECT COUNT(*) n FROM ${t} WHERE bank_account_id = ?`).get(id).n, 0)
+    if (used) bad(`This account is used in ${used} entries. Untick "In use" instead of deleting it.`)
+    q('DELETE FROM bank_accounts WHERE id = ?').run(id)
     res.json({ ok: true })
   })
 
@@ -279,7 +495,7 @@ export function createApp(db, { dbFile = '' } = {}) {
     const u = { fullName: str(fullName, 120), username: str(username, 40).toLowerCase(), password: String(password || '') }
     if (!u.fullName) bad('Full name is required')
     if (!USERNAME.test(u.username)) bad('Username: at least 3 letters or numbers, no spaces')
-    if (u.password.length < 6) bad('Password must be at least 6 characters')
+    if (!PIN.test(u.password)) bad(PIN_MSG)
     if (q('SELECT id FROM users WHERE username = ?').get(u.username)) bad('That username is already taken')
     return u
   }
@@ -307,7 +523,7 @@ export function createApp(db, { dbFile = '' } = {}) {
       if (!b.active) q('DELETE FROM sessions WHERE user_id = ?').run(u.id)
     }
     if (b.password !== undefined) {
-      if (String(b.password).length < 6) bad('Password must be at least 6 characters')
+      if (!PIN.test(String(b.password))) bad(PIN_MSG)
       const { salt, hash } = hashPassword(String(b.password))
       q('UPDATE users SET salt = ?, hash = ? WHERE id = ?').run(salt, hash, u.id)
     }
@@ -332,7 +548,6 @@ export function createApp(db, { dbFile = '' } = {}) {
   })
 
   /* ---------- backup, restore, sample data (owner) ---------- */
-  const TABLES = ['users', 'settings', 'parties', 'trades', 'trade_payments', 'expenses']
   app.get('/api/meta', ownerOnly, (_req, res) => {
     const n = (sql) => q(sql).get().n
     res.json({
@@ -341,22 +556,56 @@ export function createApp(db, { dbFile = '' } = {}) {
         sales: n("SELECT COUNT(*) n FROM trades WHERE kind = 'sales'"),
         purchases: n("SELECT COUNT(*) n FROM trades WHERE kind = 'purchases'"),
         expenses: n('SELECT COUNT(*) n FROM expenses'),
+        capital: n('SELECT COUNT(*) n FROM capital'),
+        personal: n('SELECT COUNT(*) n FROM personal'),
         parties: n('SELECT COUNT(*) n FROM parties'),
       },
     })
   })
 
-  app.get('/api/backup', ownerOnly, (_req, res) => {
+  app.get('/api/backup', ownerOnly, (req, res) => {
     setSetting(db, 'lastBackup', Date.now())
-    const out = { app: APP, version: 2, format: 'sqlite', exportedAt: new Date().toISOString() }
-    for (const t of TABLES) out[t] = q(`SELECT * FROM ${t}`).all()
-    res.setHeader('Content-Disposition', `attachment; filename="wood-dealer-backup-${today()}.json"`)
-    res.json(out)
+    // Excel by default (opens in Excel and restores); ?format=json gives the older JSON file.
+    if (req.query.format === 'json') {
+      res.setHeader('Content-Disposition', `attachment; filename="wood-dealer-backup-${today()}.json"`)
+      return res.json(buildBackup(db))
+    }
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+    res.setHeader('Content-Disposition', `attachment; filename="wood-dealer-backup-${today()}.xlsx"`)
+    res.send(buildBackupXlsx(db))
+  })
+
+  /* ---------- automatic backup (owner) ---------- */
+  app.get('/api/auto-backup', ownerOnly, (_req, res) => res.json(autoStatus(db, dbFile)))
+  app.put('/api/auto-backup', ownerOnly, (req, res) => {
+    const b = req.body || {}
+    if (!(b.every in SCHEDULES)) bad('Choose how often to back up')
+    const keep = Number(b.keep)
+    if (!Number.isInteger(keep) || keep < 1 || keep > 365) bad('Keep between 1 and 365 copies')
+    const folder = str(b.folder, 400)
+    try {
+      if (b.every !== 'off') checkFolder(folder)
+    } catch (e) {
+      bad(e.message)
+    }
+    setSetting(db, 'autoBackup', { every: b.every, folder, keep })
+    res.json(autoStatus(db, dbFile))
+  })
+  app.post('/api/auto-backup/run', ownerOnly, (_req, res) => {
+    try {
+      runBackup(db, dbFile, 'manual')
+    } catch (e) {
+      bad(e.message)
+    }
+    res.json(autoStatus(db, dbFile))
   })
 
   app.post('/api/restore', ownerOnly, (req, res) => {
-    const data = req.body || {}
+    // An Excel backup arrives as its sheets (read in the browser); a JSON backup as it is.
+    const data = req.body?.format === 'sheets' ? backupFromSheets(req.body.sheets) : req.body || {}
     if (data.app !== APP || data.format !== 'sqlite' || !Array.isArray(data.users) || !data.users.length) bad('This file is not a Wood Dealer backup')
+    // This computer's automatic backup setup stays as it is; it is not taken from the file.
+    const keepLocal = ['autoBackup', 'autoBackupLast'].map((k) => [k, getSetting(db, k, null)])
     tx(db, () => {
       for (const t of [...TABLES].reverse()) q(`DELETE FROM ${t}`).run()
       q('DELETE FROM sessions').run()
@@ -367,6 +616,8 @@ export function createApp(db, { dbFile = '' } = {}) {
           q(`INSERT INTO ${t} (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`).run(...cols.map((c) => row[c]))
         }
       }
+      q("DELETE FROM settings WHERE key IN ('autoBackup', 'autoBackupLast')").run()
+      for (const [k, v] of keepLocal) if (v) setSetting(db, k, v)
     })
     res.json({ ok: true, exportedAt: data.exportedAt })
   })
@@ -374,7 +625,11 @@ export function createApp(db, { dbFile = '' } = {}) {
   app.post('/api/wipe', ownerOnly, (_req, res) => {
     tx(db, () => {
       q('DELETE FROM trade_payments').run()
+      q('DELETE FROM trade_photos').run()
       q('DELETE FROM trades').run()
+      q('DELETE FROM capital').run()
+      q('DELETE FROM personal').run()
+      q('DELETE FROM bank_accounts').run()
       q('DELETE FROM expenses').run()
       q('DELETE FROM parties').run()
       q("DELETE FROM settings WHERE key LIKE 'counter:%'").run()

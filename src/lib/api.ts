@@ -9,17 +9,42 @@ export class ApiError extends Error {
   }
 }
 
-export const getToken = () => sessionStorage.getItem(KEY) || localStorage.getItem(KEY)
-export function setToken(token: string | null, remember = false) {
-  sessionStorage.removeItem(KEY)
-  localStorage.removeItem(KEY)
-  if (token) (remember ? localStorage : sessionStorage).setItem(KEY, token)
+// Storage can be blocked (for example inside a sandboxed frame): then the token lives in memory.
+let memToken: string | null = null
+export const getToken = () => {
+  try {
+    return sessionStorage.getItem(KEY) || localStorage.getItem(KEY) || memToken
+  } catch {
+    return memToken
+  }
 }
+export function setToken(token: string | null, remember = false) {
+  memToken = token
+  try {
+    sessionStorage.removeItem(KEY)
+    localStorage.removeItem(KEY)
+    if (token) (remember ? localStorage : sessionStorage).setItem(KEY, token)
+  } catch {
+    // memory only
+  }
+}
+
+/** The online demo (npm run build:demo) has no server: its answers come from sample data in the browser. */
+export const DEMO = !!import.meta.env.VITE_DEMO
+export const DEMO_EMPTY = DEMO && !!import.meta.env.VITE_DEMO_EMPTY
 
 let onUnauthorized: () => void = () => {}
 export const setUnauthorizedHandler = (fn: () => void) => (onUnauthorized = fn)
 
 export async function api<T = unknown>(path: string, opts: { method?: string; body?: unknown } = {}): Promise<T> {
+  if (DEMO) {
+    try {
+      const { demoApi } = await import('../demo/api')
+      return await demoApi<T>(path, opts)
+    } catch (e) {
+      throw new ApiError((e as { status?: number }).status || 400, (e as Error).message)
+    }
+  }
   const token = getToken()
   let res: Response
   try {
