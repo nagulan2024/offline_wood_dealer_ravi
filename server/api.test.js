@@ -331,3 +331,30 @@ test('capital per bank account, and cheque as a payment mode', async () => {
   // The bank account is in use now, so it cannot be deleted.
   assert.equal((await call(`/bank-accounts/${kvb}`, { token: t, method: 'DELETE' })).status, 400)
 })
+
+test('bill charges: added to or deducted from the total, with default charges per bill type', async () => {
+  const owner = (await call('/login', { body: { username: 'ravi', password: '1234' } })).data.token
+  const d = await call('/settings/charges', { token: owner })
+  assert.deepEqual(d.data.sales, [{ label: 'Driver charges', amount: 0, sign: 1 }])
+  assert.equal(d.data.purchases[0].sign, -1)
+  const set = await call('/settings/charges', { token: owner, method: 'PUT', body: { sales: [{ label: 'Driver charges', amount: 1500, sign: 1 }, { label: '', amount: 5 }], purchases: [{ label: 'Commission', amount: 500, sign: -1 }] } })
+  assert.equal(set.status, 200)
+  assert.deepEqual(set.data.sales, [{ label: 'Driver charges', amount: 1500, sign: 1 }])
+  assert.deepEqual((await call('/settings/charges', { token: owner })).data.purchases, [{ label: 'Commission', amount: 500, sign: -1 }])
+
+  const sale = await call('/trades/sales', { token: owner, body: { date: '2026-12-01', partyName: 'Broker Buyer', quantity: 10, unit: 'ton', rate: 3000, paid: 31000, charges: [{ label: 'Driver charges', amount: 1500, sign: 1 }, { label: 'Discount', amount: 500, sign: -1 }, { label: 'Loading', amount: 0, sign: 1 }] } })
+  assert.equal(sale.status, 200)
+  assert.equal(sale.data.total, 31000)
+  assert.equal(sale.data.balance, 0)
+  assert.equal(sale.data.charges.length, 2)
+
+  const buy = await call('/trades/purchases', { token: owner, body: { date: '2026-12-01', partyName: 'Broker Seller', quantity: 10, unit: 'ton', rate: 2000, paid: 0, charges: [{ label: 'Driver charges', amount: 1200, sign: -1 }] } })
+  assert.equal(buy.data.total, 18800)
+  // Edit: change the charge, the total follows.
+  const ed = await call(`/trades/purchases/${buy.data.id}`, { token: owner, method: 'PUT', body: { date: '2026-12-01', partyName: 'Broker Seller', quantity: 10, unit: 'ton', rate: 2000, paid: 0, charges: [] } })
+  assert.equal(ed.data.total, 20000)
+  assert.deepEqual(ed.data.charges, [])
+
+  assert.equal((await call('/trades/sales', { token: owner, body: { date: '2026-12-01', partyName: 'X', quantity: 1, unit: 'ton', rate: 100, charges: [{ label: 'Discount', amount: 200, sign: -1 }] } })).status, 400)
+  assert.equal((await call('/trades/sales', { token: owner, body: { date: '2026-12-01', partyName: 'X', quantity: 1, unit: 'ton', rate: 100, charges: [{ label: '', amount: 20, sign: 1 }] } })).status, 400)
+})

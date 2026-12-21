@@ -39,6 +39,7 @@ export function fullReport(d: AllData, range: DateRange, periodLabel: string): S
         { header: 'Net kg', value: (x: Trade) => (x.grossWeight != null ? x.grossWeight - (x.tareWeight || 0) : ''), type: 'number' },
         { header: 'Qty', value: (x: Trade) => `${x.quantity} ${x.unit}` },
         { header: 'Rate', value: (x: Trade) => x.rate, type: 'money' },
+        { header: 'Charges', value: (x: Trade) => (x.charges || []).map((c) => `${c.sign === 1 ? '+' : '-'} ${c.label} ${c.amount}`).join(', ') },
         { header: 'Total', value: (x: Trade) => x.total, type: 'money' },
         { header: paid, value: (x: Trade) => x.paid, type: 'money' },
         { header: 'Balance', value: (x: Trade) => x.balance, type: 'money' },

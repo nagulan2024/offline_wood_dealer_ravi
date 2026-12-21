@@ -34,7 +34,11 @@ export async function billPDF(t: Trade, kind: 'sales' | 'purchases', mode: 'down
   autoTable(doc, {
     startY,
     head: [['Item', 'Quantity', 'Rate (Rs)', 'Amount (Rs)']],
-    body: [[t.item || 'Wood', qty(t.quantity, t.unit), `${amount(t.rate)} / ${t.unit}`, amount(t.total)]],
+    // The wood line, then each charge: added (+) or deducted (Less:).
+    body: [
+      [t.item || 'Wood', qty(t.quantity, t.unit), `${amount(t.rate)} / ${t.unit}`, amount(Math.round(t.quantity * t.rate * 100) / 100)],
+      ...(t.charges || []).map((c) => [c.sign === 1 ? `Add: ${c.label}` : `Less: ${c.label}`, '', '', c.sign === 1 ? amount(c.amount) : `- ${amount(c.amount)}`]),
+    ],
     styles: { fontSize: 9, cellPadding: 6 },
     headStyles: { fillColor: [241, 245, 249], textColor: 30 },
     columnStyles: { 1: { halign: 'right' }, 2: { halign: 'right' }, 3: { halign: 'right' } },

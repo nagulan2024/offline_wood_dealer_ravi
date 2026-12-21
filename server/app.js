@@ -134,6 +134,26 @@ export function createApp(db, { dbFile = '' } = {}) {
     res.json(v)
   })
 
+  // Charges filled in on every new bill; the owner sets them in Settings.
+  const DEFAULT_CHARGES = {
+    sales: [{ label: 'Driver charges', amount: 0, sign: 1 }],
+    purchases: [{ label: 'Driver charges', amount: 0, sign: -1 }],
+  }
+  app.get('/api/settings/charges', (_req, res) => res.json(getSetting(db, 'defaultCharges', DEFAULT_CHARGES)))
+  app.put('/api/settings/charges', ownerOnly, (req, res) => {
+    const b = req.body || {}
+    const list = (v) => {
+      if (!Array.isArray(v)) bad('Charges must be a list')
+      if (v.length > 10) bad('At most 10 default charges')
+      return v
+        .map((c) => ({ label: str(c?.label, 60), amount: Math.max(0, round2(num(c?.amount || 0)) || 0), sign: Number(c?.sign) === -1 ? -1 : 1 }))
+        .filter((c) => c.label)
+    }
+    const v = { sales: list(b.sales ?? []), purchases: list(b.purchases ?? []) }
+    setSetting(db, 'defaultCharges', v)
+    res.json(v)
+  })
+
   /* ---------- suppliers / customers ---------- */
   const partyInput = (b) => {
     const name = str(b.name, 120)
@@ -187,7 +207,9 @@ export function createApp(db, { dbFile = '' } = {}) {
     if (!(quantity > 0)) bad('Quantity must be more than 0')
     if (!(rate > 0)) bad('Rate must be more than 0')
     if (!['ton', 'kg'].includes(b.unit)) bad('Unit must be ton or kg')
-    const total = round2(quantity * rate)
+    const charges = chargesInput(b.charges)
+    const total = round2(quantity * rate + charges.reduce((a, c) => a + c.sign * c.amount, 0))
+    if (!(total > 0)) bad('The bill total must be more than 0. Check the deductions.')
     if (Number.isNaN(paid) || paid < 0) bad('Amount paid cannot be negative')
     if (paid > total + 0.004) bad('Amount paid cannot be more than the total')
     return {
@@ -198,6 +220,7 @@ export function createApp(db, { dbFile = '' } = {}) {
       quantity,
       unit: b.unit,
       rate,
+      charges,
       total,
       paid,
       balance: round2(total - paid),
@@ -209,6 +232,23 @@ export function createApp(db, { dbFile = '' } = {}) {
       slip_no: str(b.slipNo, 40),
       photo: photoInput(b.slipPhoto),
     }
+  }
+  /** Bill charges: each line adds to (+1) or is deducted from (-1) the bill. Empty lines are dropped. */
+  const chargesInput = (v) => {
+    if (v === undefined || v === null) return []
+    if (!Array.isArray(v)) bad('Charges must be a list')
+    if (v.length > 20) bad('A bill can have at most 20 charges')
+    const out = []
+    for (const c of v) {
+      const amount = round2(num(c?.amount || 0))
+      const label = str(c?.label, 60)
+      if (!amount && !label) continue
+      if (Number.isNaN(amount) || amount < 0) bad('A charge amount cannot be negative')
+      if (!amount) continue
+      if (!label) bad('Give each charge a name, like Driver charges')
+      out.push({ label, amount, sign: Number(c.sign) === -1 ? -1 : 1 })
+    }
+    return out
   }
   /** Gross and tare are in kg. Both empty means no weighbridge entry. */
   const weighbridgeInput = (b) => {
@@ -262,9 +302,9 @@ export function createApp(db, { dbFile = '' } = {}) {
       const partyId = partyFor(kind, t.partyName)
       const billNo = nextBillNo(db, kind)
       const r = q(
-        `INSERT INTO trades (kind, bill_no, date, party_id, item, vehicle_no, quantity, unit, rate, total, paid, balance, mode, bank_account_id, notes, gross_weight, tare_weight, slip_no, created_at, created_by)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      ).run(kind, billNo, t.date, partyId, t.item, t.vehicle_no, t.quantity, t.unit, t.rate, t.total, t.paid, t.balance, t.mode, t.bank_account_id, t.notes, t.gross_weight, t.tare_weight, t.slip_no, Date.now(), req.user.username)
+        `INSERT INTO trades (kind, bill_no, date, party_id, item, vehicle_no, quantity, unit, rate, charges, total, paid, balance, mode, bank_account_id, notes, gross_weight, tare_weight, slip_no, created_at, created_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).run(kind, billNo, t.date, partyId, t.item, t.vehicle_no, t.quantity, t.unit, t.rate, JSON.stringify(t.charges), t.total, t.paid, t.balance, t.mode, t.bank_account_id, t.notes, t.gross_weight, t.tare_weight, t.slip_no, Date.now(), req.user.username)
       const id = Number(r.lastInsertRowid)
       savePhoto(id, t.photo)
       if (t.paid > 0) addPayment(id, { date: t.date, amount: t.paid, mode: t.mode, bank_account_id: t.bank_account_id })
@@ -281,8 +321,8 @@ export function createApp(db, { dbFile = '' } = {}) {
     tx(db, () => {
       const partyId = partyFor(kind, t.partyName)
       q(
-        `UPDATE trades SET date = ?, party_id = ?, item = ?, vehicle_no = ?, quantity = ?, unit = ?, rate = ?, total = ?, paid = ?, balance = ?, mode = ?, bank_account_id = ?, notes = ?, gross_weight = ?, tare_weight = ?, slip_no = ?, updated_at = ? WHERE id = ?`,
-      ).run(t.date, partyId, t.item, t.vehicle_no, t.quantity, t.unit, t.rate, t.total, t.paid, t.balance, t.mode, t.bank_account_id, t.notes, t.gross_weight, t.tare_weight, t.slip_no, Date.now(), cur.id)
+        `UPDATE trades SET date = ?, party_id = ?, item = ?, vehicle_no = ?, quantity = ?, unit = ?, rate = ?, charges = ?, total = ?, paid = ?, balance = ?, mode = ?, bank_account_id = ?, notes = ?, gross_weight = ?, tare_weight = ?, slip_no = ?, updated_at = ? WHERE id = ?`,
+      ).run(t.date, partyId, t.item, t.vehicle_no, t.quantity, t.unit, t.rate, JSON.stringify(t.charges), t.total, t.paid, t.balance, t.mode, t.bank_account_id, t.notes, t.gross_weight, t.tare_weight, t.slip_no, Date.now(), cur.id)
       savePhoto(cur.id, t.photo)
       // Keep the payment history adding up to the paid amount.
       const sumPaid = q('SELECT COALESCE(SUM(amount), 0) s FROM trade_payments WHERE trade_id = ?').get(cur.id).s

@@ -1,6 +1,7 @@
-import { useMemo, useState, type FormEvent } from 'react'
-import { AlertTriangle, Camera, CircleDollarSign, FileDown, Image as ImageIcon, Pencil, Plus, Scale, ShoppingCart, Trash2, Truck, Wallet, X } from 'lucide-react'
-import type { Trade, Unit } from '../lib/db'
+import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import { AlertTriangle, Camera, Receipt, CircleDollarSign, FileDown, Image as ImageIcon, Pencil, Plus, Scale, ShoppingCart, Trash2, Truck, Wallet, X } from 'lucide-react'
+import type { DefaultCharges, Trade, Unit } from '../lib/db'
+import { ChargesEditor, chargesError, chargesNet, toCharges, toLines, type ChargeLine } from '../components/Charges'
 import { api } from '../lib/api'
 import { mutate } from '../lib/store'
 import { matches, sum, useAllData } from '../lib/data'
@@ -75,7 +76,24 @@ export function TradesPage({ kind }: { kind: Kind }) {
       mobile: 'detail',
     },
     { key: 'rate', header: 'Rate', cell: (r) => `${money(r.rate)}/${r.unit}`, align: 'right', mobile: 'hide' },
-    { key: 'total', header: 'Total', cell: (r) => money(r.total), align: 'right', mobile: 'value' },
+    {
+      key: 'total',
+      header: 'Total',
+      cell: (r) =>
+        r.charges?.length ? (
+          <span title={r.charges.map((c) => `${c.sign === 1 ? '+' : '−'} ${c.label} ${money(c.amount)}`).join('\n')}>
+            {money(r.total)}
+            <span className="block text-[11px] font-normal text-slate-500">
+              {chargesNet(r.charges) >= 0 ? '+' : '−'}
+              {money(Math.abs(chargesNet(r.charges)))} charges
+            </span>
+          </span>
+        ) : (
+          money(r.total)
+        ),
+      align: 'right',
+      mobile: 'value',
+    },
     { key: 'paid', header: T.paidShort, cell: (r) => money(r.paid), align: 'right', mobile: 'detail' },
     {
       key: 'by',
@@ -122,6 +140,9 @@ export function TradesPage({ kind }: { kind: Kind }) {
                   { header: 'Qty', value: (r) => r.quantity, type: 'number' },
                   { header: 'Unit', value: (r) => r.unit },
                   { header: 'Rate', value: (r) => r.rate, type: 'money' },
+                  { header: 'Amount', value: (r) => round2(r.quantity * r.rate), type: 'money' },
+                  { header: 'Charges', value: (r) => (r.charges || []).map((c) => `${c.sign === 1 ? '+' : '-'} ${c.label} ${c.amount}`).join(', ') },
+                  { header: 'Charges net', value: (r) => chargesNet(r.charges), type: 'money' },
                   { header: 'Total', value: (r) => r.total, type: 'money' },
                   { header: T.paidShort, value: (r) => r.paid, type: 'money' },
                   { header: 'Balance', value: (r) => r.balance, type: 'money' },
@@ -218,6 +239,20 @@ export function TradeForm({ kind, trade, onClose }: { kind: Kind; trade: Trade |
     slipNo: trade?.slipNo || '',
   })
   const [pay, setPay] = useState<PayChoice>(trade ? { mode: trade.mode, bankAccountId: trade.bankAccountId } : CASH)
+  // Charges such as driver charges: a saved bill keeps its own, a new bill starts from the defaults in Settings.
+  const [lines, setLines] = useState<ChargeLine[]>(() => toLines(trade?.charges))
+  const [touched, setTouched] = useState(!!trade)
+  useEffect(() => {
+    if (trade) return
+    let live = true
+    api<DefaultCharges>('/settings/charges')
+      .then((d) => live && setLines((cur) => (cur.length ? cur : toLines(d[kind]))))
+      .catch(() => {})
+    return () => {
+      live = false
+    }
+  }, [trade, kind])
+  const editLines = (l: ChargeLine[]) => (setLines(l), setTouched(true))
   // undefined = keep the saved photo, null = remove it, string = new photo
   const [photo, setPhoto] = useState<string | null | undefined>(undefined)
   const [viewPhoto, setViewPhoto] = useState<string | null>(null)
@@ -251,7 +286,11 @@ export function TradeForm({ kind, trade, onClose }: { kind: Kind; trade: Trade |
   }
   const parties = data?.parties.filter((p) => p.type === T.partyType) || []
   const items = [...new Set([...(data?.purchases || []), ...(data?.sales || [])].map((t) => t.item).filter(Boolean))] as string[]
-  const total = round2(quantity * (Number(f.rate) || 0))
+  const amount = round2(quantity * (Number(f.rate) || 0))
+  const charges = toCharges(lines)
+  const added = round2(charges.filter((c) => c.sign === 1).reduce((a, c) => a + c.amount, 0))
+  const deducted = round2(charges.filter((c) => c.sign === -1).reduce((a, c) => a + c.amount, 0))
+  const total = round2(amount + chargesNet(charges))
   const paid = round2(Number(f.paid) || 0)
   const balance = round2(total - paid)
   const isNewParty = f.partyName.trim() && !parties.some((p) => p.name.toLowerCase() === f.partyName.trim().toLowerCase())
@@ -265,6 +304,9 @@ export function TradeForm({ kind, trade, onClose }: { kind: Kind; trade: Trade |
     if (weightError) return setErr(weightError)
     if (!(quantity > 0)) return setErr('Quantity must be more than 0')
     if (!(Number(f.rate) > 0)) return setErr('Rate must be more than 0')
+    const chErr = chargesError(lines)
+    if (chErr) return setErr(chErr)
+    if (!(total > 0)) return setErr('The bill total must be more than 0. Check the deductions.')
     if (paid < 0) return setErr(`${T.paid} cannot be negative`)
     if (paid > total + 0.004) return setErr(`${T.paid} cannot be more than the total (${money(total)})`)
     setBusy(true)
@@ -278,6 +320,7 @@ export function TradeForm({ kind, trade, onClose }: { kind: Kind; trade: Trade |
         quantity,
         unit: f.unit,
         rate: Number(f.rate),
+        charges,
         paid,
         mode: pay.mode,
         bankAccountId: pay.bankAccountId ?? null,
@@ -406,9 +449,38 @@ export function TradeForm({ kind, trade, onClose }: { kind: Kind; trade: Trade |
         <Field label={`Rate per ${f.unit} (₹) *`} className="col-span-1 sm:col-span-2">
           <input type="number" inputMode="decimal" step="0.01" min="0" className="input" value={f.rate} onChange={set('rate')} placeholder="0.00" required />
         </Field>
-        <Field label="Total amount (auto)" className="col-span-2 sm:col-span-2">
-          <div className="input flex items-center bg-slate-50 font-bold text-slate-900 tabular-nums">{money(total)}</div>
+        <Field label="Amount (quantity × rate)" className="col-span-2 sm:col-span-2">
+          <div className="input flex items-center bg-slate-50 font-semibold text-slate-900 tabular-nums">{money(amount)}</div>
         </Field>
+        <fieldset className="col-span-2 sm:col-span-6 rounded-2xl border border-slate-200 bg-slate-50/60 p-3 sm:p-4">
+          <legend className="px-1.5 text-sm font-semibold text-slate-700 flex items-center gap-1.5">
+            <Receipt size={15} className="text-brand-700" /> Charges <span className="font-normal text-slate-500">(driver charges, commission… Add or Deduct)</span>
+          </legend>
+          <ChargesEditor lines={lines} onChange={editLines} idPrefix={kind} />
+          {!touched && !trade && lines.length > 0 && <p className="mt-2 text-xs text-slate-500">Filled in from your default charges. Change them in Settings → Default charges.</p>}
+          <div className="mt-3 rounded-xl border border-slate-200 bg-white divide-y divide-slate-100 text-sm">
+            <div className="flex justify-between px-3 py-2">
+              <span className="text-slate-600">Amount (quantity × rate)</span>
+              <span className="tabular-nums">{money(amount)}</span>
+            </div>
+            {added > 0 && (
+              <div className="flex justify-between px-3 py-2">
+                <span className="text-slate-600">+ Charges added</span>
+                <span className="tabular-nums">{money(added)}</span>
+              </div>
+            )}
+            {deducted > 0 && (
+              <div className="flex justify-between px-3 py-2">
+                <span className="text-slate-600">− Deducted</span>
+                <span className="tabular-nums text-red-700">−{money(deducted)}</span>
+              </div>
+            )}
+            <div className="flex justify-between px-3 py-2.5 font-bold text-slate-900">
+              <span>Bill total</span>
+              <span className={`tabular-nums ${total < 0 ? 'text-red-700' : ''}`}>{money(total)}</span>
+            </div>
+          </div>
+        </fieldset>
         <Field label={T.paid} className="col-span-1 sm:col-span-2">
           <div className="relative">
             <input type="number" inputMode="decimal" step="0.01" min="0" className="input pr-16" value={f.paid} onChange={set('paid')} placeholder="0.00" />

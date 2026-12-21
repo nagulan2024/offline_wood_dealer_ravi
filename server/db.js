@@ -155,6 +155,8 @@ export function openDb(file) {
   // Who the money went to or came from, and for a deposit where it was put.
   addColumns(db, 'capital', { person: "TEXT NOT NULL DEFAULT ''" })
   addColumns(db, 'personal', { place: "TEXT NOT NULL DEFAULT ''" })
+  // Extra lines on a bill, such as driver charges: JSON list of { label, amount, sign }.
+  addColumns(db, 'trades', { charges: "TEXT NOT NULL DEFAULT '[]'" })
   return db
 }
 
@@ -201,6 +203,15 @@ export const toExpense = (e) => ({ id: e.id, date: e.date, category: e.category,
 export const toCapital = (c) => ({ id: c.id, date: c.date, type: c.type, person: c.person || '', amount: c.amount, mode: c.mode, bankAccountId: c.bank_account_id ?? undefined, notes: c.notes, createdAt: c.created_at, createdBy: c.created_by })
 export const toPersonal = (p) => ({ id: p.id, date: p.date, type: p.type, person: p.person, place: p.place || '', amount: p.amount, mode: p.mode, bankAccountId: p.bank_account_id ?? undefined, notes: p.notes, createdAt: p.created_at, createdBy: p.created_by })
 export const toBankAccount = (a) => ({ id: a.id, bank: a.bank, bankName: a.bank_name, holder: a.holder, accountNo: a.account_no, ifsc: a.ifsc, branch: a.branch, upiId: a.upi_id, logo: a.logo || undefined, active: !!a.active, createdAt: a.created_at })
+const parseCharges = (v) => {
+  try {
+    const a = JSON.parse(v || '[]')
+    return Array.isArray(a) ? a : []
+  } catch {
+    return []
+  }
+}
+
 export const toTrade = (t, payments = []) => ({
   id: t.id,
   billNo: t.bill_no,
@@ -212,6 +223,7 @@ export const toTrade = (t, payments = []) => ({
   quantity: t.quantity,
   unit: t.unit,
   rate: t.rate,
+  charges: parseCharges(t.charges),
   total: t.total,
   paid: t.paid,
   balance: t.balance,

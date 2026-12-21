@@ -15,8 +15,8 @@ export function loadSampleData(db, username) {
   const sIds = suppliers.map((n) => Number(addParty.run('supplier', n, phone(98), 'Tamil Nadu', Date.now()).lastInsertRowid))
   const cIds = customers.map((n) => Number(addParty.run('customer', n, phone(94), 'Tamil Nadu', Date.now()).lastInsertRowid))
   const addTrade = db.prepare(
-    `INSERT INTO trades (kind, bill_no, date, party_id, item, vehicle_no, quantity, unit, rate, total, paid, balance, mode, notes, gross_weight, tare_weight, slip_no, created_at, created_by)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?)`,
+    `INSERT INTO trades (kind, bill_no, date, party_id, item, vehicle_no, quantity, unit, rate, charges, total, paid, balance, mode, notes, gross_weight, tare_weight, slip_no, created_at, created_by)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?)`,
   )
   const addPay = db.prepare('INSERT INTO trade_payments (trade_id, date, amount, mode) VALUES (?, ?, ?, ?)')
   const addExp = db.prepare('INSERT INTO expenses (date, category, paid_to, amount, mode, notes, created_at, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
@@ -46,11 +46,16 @@ export function loadSampleData(db, username) {
       const base = item === 'Teak' ? 9000 : 2600
       const perTon = kind === 'sales' ? base * (1.18 + Math.random() * 0.12) : base
       const rate = round2(unit === 'ton' ? Math.round(perTon / 10) * 10 : perTon / 1000)
-      const total = round2(quantity * rate)
+      // Driver charges: added to a sale, deducted from a purchase. Some bills also carry loading or commission.
+      const sign = kind === 'sales' ? 1 : -1
+      const charges = []
+      if (Math.random() < 0.8) charges.push({ label: 'Driver charges', amount: pick([800, 1000, 1200, 1500, 2000]), sign })
+      if (Math.random() < 0.3) charges.push(kind === 'sales' ? { label: 'Loading charges', amount: pick([300, 500, 750]), sign: 1 } : { label: 'Commission', amount: pick([500, 1000, 1500]), sign: -1 })
+      const total = round2(quantity * rate + charges.reduce((a, c) => a + c.sign * c.amount, 0))
       const paid = back > 20 && Math.random() < 0.75 ? total : round2(total * pick([0, 0.25, 0.5, 0.75, 1]))
       const mode = pick(modes)
       const vehicle = `TN ${30 + Math.floor(Math.random() * 60)} ${pick(['AB', 'BC', 'CD', 'K', 'M'])} ${1000 + Math.floor(Math.random() * 8999)}`
-      const r = addTrade.run(kind, nextBillNo(db, kind), date, pick(ids), item, vehicle, quantity, unit, rate, total, paid, round2(total - paid), mode, weighed ? tare + net : null, tare, weighed ? `WB-${++slip}` : '', day.getTime(), username)
+      const r = addTrade.run(kind, nextBillNo(db, kind), date, pick(ids), item, vehicle, quantity, unit, rate, JSON.stringify(charges), total, paid, round2(total - paid), mode, weighed ? tare + net : null, tare, weighed ? `WB-${++slip}` : '', day.getTime(), username)
       if (paid) addPay.run(Number(r.lastInsertRowid), date, paid, mode)
     }
     // A dealer buys a little more than they sell, so there is wood in stock.

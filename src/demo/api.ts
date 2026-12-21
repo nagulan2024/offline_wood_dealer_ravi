@@ -2,7 +2,7 @@
 // so the app can be tried without the Node.js server. Changes last until the page is reloaded.
 import sample from './sample.json'
 import type { AllData } from '../lib/store'
-import type { Trade } from '../lib/db'
+import type { BillCharge, DefaultCharges, Trade } from '../lib/db'
 
 class DemoError extends Error {
   status: number
@@ -20,6 +20,10 @@ let business = { name: EMPTY ? '' : 'Firewood', owner: 'Ravichandran', phone: ''
 const owner = { id: 1, username: 'ravi', fullName: 'Ravichandran', role: 'owner' as const, active: true, createdAt: Date.now() }
 let needsSetup = EMPTY
 let pin = '1234'
+let defaultCharges: DefaultCharges = {
+  sales: [{ label: 'Driver charges', amount: 0, sign: 1 }],
+  purchases: [{ label: 'Driver charges', amount: 0, sign: -1 }],
+}
 const r2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100
 let nextId = 100000
 const counters = { sales: db.sales.length + 1, purchases: db.purchases.length + 1 }
@@ -43,7 +47,12 @@ function trade(kind: 'sales' | 'purchases', b: Record<string, unknown>, cur?: Tr
   const rate = Number(b.rate)
   if (!(quantity > 0)) throw new DemoError(400, 'Quantity must be more than 0')
   if (!(rate > 0)) throw new DemoError(400, 'Rate must be more than 0')
-  const total = r2(quantity * rate)
+  const charges = ((Array.isArray(b.charges) ? b.charges : []) as BillCharge[])
+    .map((c) => ({ label: String(c.label || '').trim().slice(0, 60), amount: r2(Number(c.amount) || 0), sign: (Number(c.sign) === -1 ? -1 : 1) as 1 | -1 }))
+    .filter((c) => c.amount > 0)
+  if (charges.some((c) => !c.label)) throw new DemoError(400, 'Give each charge a name, like Driver charges')
+  const total = r2(quantity * rate + charges.reduce((a, c) => a + c.sign * c.amount, 0))
+  if (!(total > 0)) throw new DemoError(400, 'The bill total must be more than 0. Check the deductions.')
   const paid = r2(Number(b.paid) || 0)
   if (paid > total + 0.004) throw new DemoError(400, 'Amount paid cannot be more than the total')
   const mode = (b.mode as Trade['mode']) || 'cash'
@@ -59,6 +68,7 @@ function trade(kind: 'sales' | 'purchases', b: Record<string, unknown>, cur?: Tr
     quantity: Math.round(quantity * 1000) / 1000,
     unit,
     rate,
+    charges,
     total,
     paid,
     balance: r2(total - paid),
@@ -103,6 +113,13 @@ export async function demoApi<T>(path: string, opts: { method?: string; body?: u
   if (path === '/settings/business') {
     if (method === 'PUT') business = { ...business, ...(b as typeof business) }
     return ok(business)
+  }
+  if (path === '/settings/charges') {
+    if (method === 'PUT') {
+      const clean = (v: unknown) => ((Array.isArray(v) ? v : []) as BillCharge[]).map((c) => ({ label: String(c.label || '').trim(), amount: r2(Number(c.amount) || 0), sign: (Number(c.sign) === -1 ? -1 : 1) as 1 | -1 })).filter((c) => c.label)
+      defaultCharges = { sales: clean(b.sales), purchases: clean(b.purchases) }
+    }
+    return ok(defaultCharges)
   }
   if (path === '/meta') return ok({ lastBackup: Date.now(), counts: { sales: db.sales.length, purchases: db.purchases.length, expenses: db.expenses.length, capital: db.capital.length, parties: db.parties.length } })
   if (path === '/server-info') return ok({ urls: ['http://192.168.1.5:3000'], dbFile: 'data/wood-dealer.db' })

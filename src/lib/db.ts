@@ -37,6 +37,18 @@ export interface PaymentEntry {
 }
 
 /** Shared shape for purchases and sales. `paid` = amount paid (purchase) or received (sale). */
+export interface BillCharge {
+  label: string
+  amount: number
+  /** 1 adds to the bill, −1 is deducted from it. */
+  sign: 1 | -1
+}
+
+export interface DefaultCharges {
+  sales: BillCharge[]
+  purchases: BillCharge[]
+}
+
 export interface Trade {
   id?: number
   billNo: string
@@ -48,6 +60,9 @@ export interface Trade {
   quantity: number
   unit: Unit
   rate: number
+  /** Extra lines on the bill: driver charges added (+1), commission deducted (−1), and so on. */
+  charges?: BillCharge[]
+  /** quantity × rate, plus additions, minus deductions. */
   total: number
   paid: number
   balance: number

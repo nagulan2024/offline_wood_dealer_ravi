@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { Building2, CalendarClock, CheckCircle2, DatabaseBackup, Download, AlertTriangle, FileSpreadsheet, FileText, KeyRound, Printer, MonitorSmartphone, Plus, Trash2, Upload, UserCog, Sparkles } from 'lucide-react'
-import type { BusinessProfile, Role, User } from '../lib/db'
+import { Building2, CalendarClock, CheckCircle2, DatabaseBackup, Download, AlertTriangle, FileSpreadsheet, FileText, KeyRound, Printer, MonitorSmartphone, Receipt, Plus, Trash2, Upload, UserCog, Sparkles } from 'lucide-react'
+import type { BusinessProfile, DefaultCharges, Role, User } from '../lib/db'
+import { ChargesEditor, chargesError, toLines, type ChargeLine } from '../components/Charges'
 import { useAuth } from '../lib/auth'
 import { api, getToken } from '../lib/api'
 import { mutate, refresh, setBusiness, useBusiness, useStore } from '../lib/store'
@@ -8,7 +9,7 @@ import { downloadBlob, exportBookExcel, exportBookPDF, printBook } from '../lib/
 import { fullReport } from '../lib/fullReport'
 import { readXlsxSheets } from '../lib/readXlsx'
 import { useAllData } from '../lib/data'
-import { isPin, PIN_MSG, pinDigits, rangeLabel } from '../lib/format'
+import { isPin, PIN_MSG, pinDigits, rangeLabel, round2 } from '../lib/format'
 import { DateRangePicker, useDateRange } from '../components/Filters'
 import { Badge, Field, Modal, PageHeader, Segmented, useUi } from '../components/ui'
 import { SectionCard } from '../components/Layout'
@@ -20,6 +21,7 @@ export function SettingsPage() {
       <PageHeader title="Settings" subtitle={isOwner ? 'Business details, users, backup and security' : 'Your account'} />
       <div className="grid xl:grid-cols-2 gap-5 items-start">
         {isOwner && <BusinessCard />}
+        {isOwner && <ChargesCard />}
         <PasswordCard />
         {isOwner && <UsersCard />}
         {isOwner && <BackupCard />}
@@ -81,6 +83,52 @@ function BusinessCard() {
         </Field>
         <div className="sm:col-span-2 flex justify-end">
           <button className="btn-primary">Save details</button>
+        </div>
+      </form>
+    </SectionCard>
+  )
+}
+
+/** Charges filled in on every new sale and purchase bill. The amount can be left empty and typed on the bill. */
+function ChargesCard() {
+  const { toast } = useUi()
+  const [f, setF] = useState<{ sales: ChargeLine[]; purchases: ChargeLine[] } | null>(null)
+  const [err, setErr] = useState('')
+  useEffect(() => {
+    api<DefaultCharges>('/settings/charges')
+      .then((d) => setF({ sales: toLines(d.sales), purchases: toLines(d.purchases) }))
+      .catch(() => {})
+  }, [])
+  if (!f) return null
+  const out = (l: ChargeLine[]) => l.filter((c) => c.label.trim()).map((c) => ({ label: c.label.trim(), amount: round2(Number(c.amount) || 0), sign: c.sign }))
+  const save = async (e: FormEvent) => {
+    e.preventDefault()
+    setErr('')
+    const problem = chargesError(f.sales) || chargesError(f.purchases)
+    if (problem) return setErr(problem)
+    try {
+      const d = await api<DefaultCharges>('/settings/charges', { method: 'PUT', body: { sales: out(f.sales), purchases: out(f.purchases) } })
+      setF({ sales: toLines(d.sales), purchases: toLines(d.purchases) })
+      toast('Default charges saved')
+    } catch (e2) {
+      setErr((e2 as Error).message)
+    }
+  }
+  return (
+    <SectionCard>
+      <CardHead icon={<Receipt size={20} />} title="Default charges" text="Filled in on every new bill. Add puts the amount on the bill, Deduct takes it off. Leave the amount empty to type it on each bill." />
+      <form onSubmit={save} className="px-4 sm:px-5 pb-5 space-y-4">
+        <div>
+          <div className="label">Sales bills</div>
+          <ChargesEditor lines={f.sales} onChange={(sales) => setF({ ...f, sales })} idPrefix="def-sales" />
+        </div>
+        <div>
+          <div className="label">Purchase bills</div>
+          <ChargesEditor lines={f.purchases} onChange={(purchases) => setF({ ...f, purchases })} idPrefix="def-purchases" />
+        </div>
+        {err && <div className="text-sm text-red-700 bg-red-50 rounded-xl px-3 py-2">{err}</div>}
+        <div className="flex justify-end">
+          <button className="btn-primary">Save default charges</button>
         </div>
       </form>
     </SectionCard>
