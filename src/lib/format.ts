@@ -100,7 +100,7 @@ export function rangeLabel(r: DateRange) {
   return `${fmtDate(r.from)} to ${fmtDate(r.to)}`
 }
 
-export const MODE_LABELS = { cash: 'Cash', bank: 'Bank', upi: 'UPI' } as const
+export const MODE_LABELS = { cash: 'Cash', bank: 'Bank', upi: 'UPI', cheque: 'Cheque' } as const
 export const CATEGORY_LABELS = { lorry: 'Lorry charges', labour: 'Labour charges', other: 'Other expense' } as const
 export const CAPITAL_LABELS = { opening: 'Opening capital', add: 'Capital added', withdraw: 'Capital withdrawn' } as const
 /** Weights in kg with Indian grouping, e.g. 15,000 kg. */

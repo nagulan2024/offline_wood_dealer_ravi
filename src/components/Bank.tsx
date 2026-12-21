@@ -1,9 +1,11 @@
-import { Banknote, Smartphone } from 'lucide-react'
-import { Link } from 'react-router-dom'
+import { useState } from 'react'
+import { createPortal } from 'react-dom'
+import { Banknote, FileText, Plus, Smartphone } from 'lucide-react'
 import type { BankAccount, PayMode } from '../lib/db'
 import { accountDetails, accountLabel, bankInfo, bankShort, lastDigits, type PayChoice } from '../lib/banks'
 import { useAllData } from '../lib/data'
 import { useAuth } from '../lib/auth'
+import { BankForm } from '../pages/BankAccounts'
 
 /** The bank's logo: the uploaded image if there is one, otherwise a badge in the bank's colour. */
 export function BankLogo({ account, size = 28 }: { account?: BankAccount; size?: number }) {
@@ -30,17 +32,18 @@ export function PayBadge({ mode, accountId, compact = false }: { mode: PayMode; 
   if (mode === 'cash' || !a)
     return (
       <span className="inline-flex items-center gap-1.5 text-slate-700">
-        {mode === 'cash' ? <Banknote size={15} className="text-brand-700" /> : mode === 'upi' ? <Smartphone size={15} className="text-violet-600" /> : null}
-        {mode === 'cash' ? 'Cash' : mode === 'upi' ? 'UPI' : 'Bank'}
+        {mode === 'cash' ? <Banknote size={15} className="text-brand-700" /> : mode === 'upi' ? <Smartphone size={15} className="text-violet-600" /> : mode === 'cheque' ? <FileText size={15} className="text-sky-700" /> : null}
+        {mode === 'cash' ? 'Cash' : mode === 'upi' ? 'UPI' : mode === 'cheque' ? 'Cheque' : 'Bank'}
       </span>
     )
   return (
-    <span className="inline-flex items-center gap-1.5 min-w-0" title={`${mode === 'upi' ? 'UPI · ' : ''}${accountDetails(a)}`}>
+    <span className="inline-flex items-center gap-1.5 min-w-0" title={`${mode === 'upi' ? 'UPI · ' : mode === 'cheque' ? 'Cheque · ' : ''}${accountDetails(a)}`}>
       <BankLogo account={a} size={compact ? 18 : 22} />
       <span className="min-w-0 leading-tight">
         <span className="block font-medium text-slate-800 truncate">
           {compact ? bankShort(a) : a.bankName}
           {mode === 'upi' && <span className="ml-1 text-[10px] font-bold text-violet-700 bg-violet-50 rounded px-1 align-middle">UPI</span>}
+          {mode === 'cheque' && <span className="ml-1 text-[10px] font-bold text-sky-700 bg-sky-50 rounded px-1 align-middle">CHQ</span>}
         </span>
         {!compact && a.accountNo && <span className="block text-[11px] text-slate-500">A/c {lastDigits(a.accountNo)}</span>}
       </span>
@@ -67,6 +70,7 @@ export function PaySelect({ value, onChange, label = 'Cash / bank', className = 
   const accounts = (data?.bankAccounts || []).filter((a) => a.active || a.id === value.bankAccountId)
   const chosen = value.bankAccountId != null ? accounts.find((a) => a.id === value.bankAccountId) : undefined
   const v = encode(value)
+  const [addingBank, setAddingBank] = useState(false)
   return (
     <div className={className}>
       <label className="block">
@@ -74,7 +78,7 @@ export function PaySelect({ value, onChange, label = 'Cash / bank', className = 
         <select className="input" value={v} onChange={(e) => onChange(decode(e.target.value))}>
           <option value="cash">Cash</option>
           {accounts.length > 0 && (
-            <optgroup label="Bank transfer / cheque">
+            <optgroup label="Bank transfer">
               {accounts.map((a) => (
                 <option key={`b${a.id}`} value={`bank:${a.id}`}>
                   {a.bankName}
@@ -93,9 +97,19 @@ export function PaySelect({ value, onChange, label = 'Cash / bank', className = 
               ))}
             </optgroup>
           )}
-          {/* Without a saved account, or for an older entry, plain bank and UPI are still possible. */}
+          {accounts.length > 0 && (
+            <optgroup label="Cheque">
+              {accounts.map((a) => (
+                <option key={`q${a.id}`} value={`cheque:${a.id}`}>
+                  Cheque · {accountLabel(a)}
+                </option>
+              ))}
+            </optgroup>
+          )}
+          {/* Without a saved account, or for an older entry, plain bank, UPI and cheque are still possible. */}
           {(accounts.length === 0 || v === 'bank:') && <option value="bank:">Bank (account not named)</option>}
           {(accounts.length === 0 || v === 'upi:') && <option value="upi:">UPI (account not named)</option>}
+          {(accounts.length === 0 || v === 'cheque:') && <option value="cheque:">Cheque (account not named)</option>}
         </select>
       </label>
       {chosen ? (
@@ -105,22 +119,18 @@ export function PaySelect({ value, onChange, label = 'Cash / bank', className = 
             <div className="font-semibold text-slate-900 text-sm truncate">{chosen.bankName}</div>
             <div className="truncate">{[chosen.accountNo && `A/c ${chosen.accountNo}`, chosen.ifsc && `IFSC ${chosen.ifsc}`, chosen.branch].filter(Boolean).join(' · ') || 'No account details saved'}</div>
             {value.mode === 'upi' && chosen.upiId && <div className="truncate">UPI ID {chosen.upiId}</div>}
+            {value.mode === 'cheque' && <div className="truncate">Cheque on this account. Write the cheque number in the note.</div>}
           </div>
         </div>
-      ) : value.mode !== 'cash' && accounts.length === 0 ? (
-        <p className="mt-1 text-xs text-slate-500">
-          {isOwner ? (
-            <>
-              <Link to="/business?tab=cashbook&bank=new" className="font-semibold text-brand-700 hover:underline">
-                Add your bank account
-              </Link>{' '}
-              to name it here.
-            </>
-          ) : (
-            'Ask the owner to add the bank accounts so you can name the account.'
-          )}
-        </p>
       ) : null}
+      {isOwner && (
+        <button type="button" onClick={() => setAddingBank(true)} className="mt-1.5 inline-flex items-center gap-1 text-xs font-semibold text-brand-700 hover:underline cursor-pointer">
+          <Plus size={13} /> {accounts.length ? 'Add another bank account' : 'Add your bank account to pick it here'}
+        </button>
+      )}
+      {!isOwner && value.mode !== 'cash' && accounts.length === 0 && <p className="mt-1 text-xs text-slate-500">Ask the owner to add the bank accounts so you can name the account.</p>}
+      {/* A portal keeps the bank form out of the entry form it is opened from. */}
+      {addingBank && createPortal(<BankForm account={null} onClose={() => setAddingBank(false)} />, document.body)}
     </div>
   )
 }

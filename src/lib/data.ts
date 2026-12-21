@@ -209,7 +209,7 @@ export interface CashSummary {
 
 export function cashSummary(rows: CashRow[]): CashSummary {
   const of = (...k: CashKind[]) => round2(Math.abs(sum(rows.filter((r) => k.includes(r.kind)), (r) => r.amount)))
-  const byMode = { cash: 0, bank: 0, upi: 0 }
+  const byMode = { cash: 0, bank: 0, upi: 0, cheque: 0 }
   for (const r of rows) byMode[r.mode] = round2(byMode[r.mode] + r.amount)
   return {
     receipts: of('receipt'),

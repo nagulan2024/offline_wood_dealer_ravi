@@ -145,12 +145,12 @@ test('weighbridge: net weight fills quantity and total = net x rate', async () =
   assert.equal((await call(`/trades/purchases/${r.data.id}`, { token: t, method: 'PUT', body: { ...r.data, slipPhoto: 'javascript:alert(1)' } })).status, 400)
 })
 
-test('capital: owner only, one opening entry, hidden from staff', async () => {
+test('capital: owner only, one opening entry per account, hidden from staff', async () => {
   const t = (await call('/login', { body: { username: 'ravi', password: '1234' } })).data.token
   await call('/wipe', { token: t, body: {} })
   const open = await call('/capital', { token: t, body: { date: '2026-12-01', type: 'opening', amount: 1000000, mode: 'bank' } })
   assert.equal(open.status, 200)
-  assert.equal((await call('/capital', { token: t, body: { date: '2026-12-02', type: 'opening', amount: 5 } })).status, 400)
+  assert.equal((await call('/capital', { token: t, body: { date: '2026-12-02', type: 'opening', amount: 5, mode: 'bank' } })).status, 400)
   assert.equal((await call('/capital', { token: t, body: { date: '2026-12-02', type: 'withdraw', amount: 20000 } })).status, 200)
   assert.equal((await call(`/capital/${open.data.id}`, { token: t, method: 'PUT', body: { ...open.data, amount: 900000 } })).data.amount, 900000)
   assert.equal((await call('/data', { token: t })).data.capital.length, 2)
@@ -304,4 +304,25 @@ test('passwords are a 4-digit PIN, and a username locks after 5 wrong tries', as
   assert.equal((await call('/login', { body: { username: 'pintest', password: '4321' } })).status, 429)
   // Other users are not affected.
   assert.equal((await call('/login', { body: { username: 'ravi', password: '1234' } })).status, 200)
+})
+
+test('capital per bank account, and cheque as a payment mode', async () => {
+  const t = (await call('/login', { body: { username: 'ravi', password: '1234' } })).data.token
+  await call('/wipe', { token: t, body: {} })
+  const sbi = (await call('/bank-accounts', { token: t, body: { bank: 'sbi', bankName: 'State Bank of India' } })).data.id
+  const kvb = (await call('/bank-accounts', { token: t, body: { bank: 'kvb', bankName: 'Karur Vysya Bank' } })).data.id
+  assert.equal((await call('/capital', { token: t, body: { date: '2026-12-01', type: 'opening', amount: 500000, mode: 'bank', bankAccountId: sbi } })).status, 200)
+  assert.equal((await call('/capital', { token: t, body: { date: '2026-12-01', type: 'opening', amount: 300000, mode: 'bank', bankAccountId: kvb } })).status, 200)
+  assert.equal((await call('/capital', { token: t, body: { date: '2026-12-01', type: 'opening', amount: 50000, mode: 'cash' } })).status, 200)
+  // A second opening for the same account is refused, even by UPI on it.
+  assert.equal((await call('/capital', { token: t, body: { date: '2026-12-02', type: 'opening', amount: 1, mode: 'upi', bankAccountId: sbi } })).status, 400)
+  assert.equal((await call('/capital', { token: t, body: { date: '2026-12-02', type: 'opening', amount: 1, mode: 'cash' } })).status, 400)
+  const chq = await call('/personal', { token: t, body: { date: '2026-12-03', type: 'deposit', person: 'FD', amount: 100000, mode: 'cheque', bankAccountId: kvb } })
+  assert.equal(chq.status, 200)
+  assert.equal(chq.data.mode, 'cheque')
+  assert.equal(chq.data.bankAccountId, kvb)
+  const d = (await call('/data', { token: t })).data
+  assert.equal(d.capital.length, 3)
+  // The bank account is in use now, so it cannot be deleted.
+  assert.equal((await call(`/bank-accounts/${kvb}`, { token: t, method: 'DELETE' })).status, 400)
 })

@@ -86,6 +86,7 @@ export function fullReport(d: AllData, range: DateRange, periodLabel: string): S
         ['  Cash in hand', cash.byMode.cash],
         ['  Bank', cash.byMode.bank],
         ['  UPI', cash.byMode.upi],
+        ['  Cheque', cash.byMode.cheque],
         ...banks.map((a) => [`  ${a.bankName}${a.accountNo ? ` A/c ${a.accountNo}` : ''}`, round2(allCash.filter((x) => x.bankAccountId === a.id).reduce((s, x) => s + x.amount, 0))] as [string, number]),
         ...(d.capital.length || d.personal?.length ? ([['Capital balance (today, personal)', cap.balance]] as [string, number][]) : []),
       ],

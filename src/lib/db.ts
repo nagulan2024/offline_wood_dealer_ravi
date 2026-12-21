@@ -2,7 +2,7 @@
 
 export type Role = 'owner' | 'staff'
 export type Unit = 'ton' | 'kg'
-export type PayMode = 'cash' | 'bank' | 'upi'
+export type PayMode = 'cash' | 'bank' | 'upi' | 'cheque'
 export type PartyType = 'supplier' | 'customer'
 export type ExpenseCategory = 'lorry' | 'labour' | 'other'
 export type CapitalType = 'opening' | 'add' | 'withdraw'

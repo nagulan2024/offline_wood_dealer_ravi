@@ -1,11 +1,11 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { Copy, Landmark, Pencil, Plus, Trash2, Upload, X } from 'lucide-react'
+import { Banknote, Copy, Landmark, Pencil, Plus, Trash2, Upload, X } from 'lucide-react'
 import type { BankAccount } from '../lib/db'
 import { api } from '../lib/api'
 import { mutate } from '../lib/store'
 import { round2, money } from '../lib/format'
-import { BANKS, bankFromIfsc, bankInfo } from '../lib/banks'
+import { BANK_GROUPS, BANKS, bankFromIfsc, bankInfo } from '../lib/banks'
 import { compressImage } from '../lib/image'
 import type { CashRow } from '../lib/data'
 import { Badge, Field, Modal, useUi } from '../components/ui'
@@ -13,7 +13,7 @@ import { SectionCard } from '../components/Layout'
 import { BankLogo } from '../components/Bank'
 
 /** The owner's bank accounts with their balance from the cash book. */
-export function BankAccountsSection({ accounts, rows }: { accounts: BankAccount[]; rows: CashRow[] }) {
+export function BankAccountsSection({ accounts, rows, title = 'Bank accounts', cash }: { accounts: BankAccount[]; rows: Pick<CashRow, 'mode' | 'bankAccountId' | 'amount'>[]; title?: string; cash?: number }) {
   const { confirm, toast } = useUi()
   const [params, setParams] = useSearchParams()
   // "Add your bank account" links from the entry forms open the form straight away.
@@ -42,7 +42,7 @@ export function BankAccountsSection({ accounts, rows }: { accounts: BankAccount[
 
   return (
     <SectionCard
-      title="Bank accounts"
+      title={title}
       className="mb-5"
       action={
         <button className="btn-secondary btn-sm" onClick={() => setEditing(null)}>
@@ -50,6 +50,20 @@ export function BankAccountsSection({ accounts, rows }: { accounts: BankAccount[
         </button>
       }
     >
+      {cash !== undefined && (
+        <div className="px-3 sm:px-4 pt-3 sm:pt-4">
+          <div className="rounded-2xl border border-slate-200 p-4 flex items-center gap-3">
+            <span className="size-11 shrink-0 rounded-md grid place-items-center bg-brand-50 text-brand-700">
+              <Banknote size={22} />
+            </span>
+            <div className="flex-1 min-w-0">
+              <div className="font-semibold text-slate-900">Cash in hand</div>
+              <div className="text-xs text-slate-500">Not in any bank</div>
+            </div>
+            <div className={`font-bold tabular-nums ${cash < 0 ? 'text-red-600' : 'text-slate-900'}`}>{money(cash)}</div>
+          </div>
+        </div>
+      )}
       {accounts.length === 0 ? (
         <div className="p-6 text-center text-sm text-slate-500">
           <Landmark className="mx-auto mb-2 text-slate-300" size={28} />
@@ -99,7 +113,7 @@ export function BankAccountsSection({ accounts, rows }: { accounts: BankAccount[
           })}
           {Math.abs(unnamed) > 0.004 && (
             <div className="rounded-2xl border border-dashed border-slate-300 p-4 text-sm text-slate-600">
-              <div className="font-semibold text-slate-800">Bank / UPI, account not named</div>
+              <div className="font-semibold text-slate-800">Bank / UPI / cheque, account not named</div>
               <div className="text-xs mt-1">Older entries saved before the bank accounts were added. Edit an entry to pick its bank.</div>
               <div className="mt-3 font-bold tabular-nums">{money(unnamed)}</div>
             </div>
@@ -134,7 +148,7 @@ function Detail({ k, v, copy }: { k: string; v: string; copy?: boolean }) {
   )
 }
 
-function BankForm({ account, onClose }: { account: BankAccount | null; onClose: () => void }) {
+export function BankForm({ account, onClose }: { account: BankAccount | null; onClose: () => void }) {
   const { toast } = useUi()
   const [f, setF] = useState({
     bank: account?.bank || 'sbi',
@@ -172,6 +186,8 @@ function BankForm({ account, onClose }: { account: BankAccount | null; onClose: 
   }
   const submit = async (e: FormEvent) => {
     e.preventDefault()
+    // Opened from inside another form (an entry's "Add bank account"): do not submit that one too.
+    e.stopPropagation()
     if (!f.bankName.trim()) return setErr('Bank name is required')
     setBusy(true)
     try {
@@ -220,12 +236,16 @@ function BankForm({ account, onClose }: { account: BankAccount | null; onClose: 
         </div>
         <Field label="Bank *" className="col-span-2 sm:col-span-1">
           <select className="input" value={f.bank} onChange={(e) => pickBank(e.target.value)}>
-            {BANKS.map((b) => (
-              <option key={b.code} value={b.code}>
-                {b.name}
-              </option>
+            {BANK_GROUPS.map((g) => (
+              <optgroup key={g} label={g}>
+                {BANKS.filter((b) => b.group === g).map((b) => (
+                  <option key={b.code} value={b.code}>
+                    {b.name}
+                  </option>
+                ))}
+              </optgroup>
             ))}
-            <option value="other">Other bank…</option>
+            <option value="other">Other bank (type the name)…</option>
           </select>
         </Field>
         <Field label="Bank name (shown on entries) *" className="col-span-2 sm:col-span-1">

@@ -6,7 +6,7 @@ import { loadSampleData } from './sample.js'
 import { APP, backupFromSheets, buildBackup, buildBackupXlsx, checkFolder, runBackup, SCHEDULES, status as autoStatus, TABLES } from './autobackup.js'
 
 const KINDS = ['purchases', 'sales']
-const MODES = ['cash', 'bank', 'upi']
+const MODES = ['cash', 'bank', 'upi', 'cheque']
 const CATEGORIES = ['lorry', 'labour', 'other']
 const CAPITAL_TYPES = ['opening', 'add', 'withdraw']
 const PERSONAL_TYPES = ['deposit', 'credit', 'received']
@@ -237,7 +237,7 @@ export function createApp(db, { dbFile = '' } = {}) {
   }
   /** Bank account for a bank or UPI entry; none for cash. Must be a saved account. */
   function bankFor(b) {
-    if (!['bank', 'upi'].includes(b.mode) || b.bankAccountId === undefined || b.bankAccountId === null || b.bankAccountId === '') return null
+    if (!['bank', 'upi', 'cheque'].includes(b.mode) || b.bankAccountId === undefined || b.bankAccountId === null || b.bankAccountId === '') return null
     const id = Number(b.bankAccountId)
     if (!q('SELECT id FROM bank_accounts WHERE id = ?').get(id)) bad('That bank account no longer exists. Pick another one.')
     return id
@@ -384,8 +384,12 @@ export function createApp(db, { dbFile = '' } = {}) {
     if (!CAPITAL_TYPES.includes(b.type)) bad('Choose opening capital, add capital or withdraw capital')
     const amount = round2(num(b.amount))
     if (!(amount > 0)) bad('Amount must be more than 0')
-    if (b.type === 'opening' && q("SELECT id FROM capital WHERE type = 'opening' AND id != ?").get(id)) bad('Opening capital is already entered. Edit it, or use Add capital.')
-    return { date: b.date, type: b.type, amount, mode: MODES.includes(b.mode) ? b.mode : 'cash', bank_account_id: bankFor(b), notes: str(b.notes, 1000) }
+    const mode = MODES.includes(b.mode) ? b.mode : 'cash'
+    const bank = mode === 'cash' ? null : bankFor(b)
+    // One opening capital for cash and one for each bank account, so each shows its own starting amount.
+    if (b.type === 'opening' && q("SELECT id FROM capital WHERE type = 'opening' AND id != ? AND (CASE WHEN mode = 'cash' THEN 0 ELSE IFNULL(bank_account_id, -1) END) = ?").get(id, mode === 'cash' ? 0 : (bank ?? -1)))
+      bad(mode === 'cash' ? 'Opening capital in cash is already entered. Edit it, or use Add capital.' : 'Opening capital for this account is already entered. Edit it, or use Add capital.')
+    return { date: b.date, type: b.type, amount, mode, bank_account_id: bank, notes: str(b.notes, 1000) }
   }
   app.post('/api/capital', ownerOnly, (req, res) => {
     const c = capitalInput(req.body || {})

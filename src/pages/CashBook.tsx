@@ -75,7 +75,7 @@ export function BusinessCashBook({ data }: { data: AllData }) {
             <Wallet size={14} /> Business cash in hand
           </div>
           <div className={`mt-2 text-3xl sm:text-4xl font-bold tabular-nums ${total.balance < 0 ? 'text-red-300' : ''}`}>{money(total.balance)}</div>
-          <div className="mt-4 grid grid-cols-3 gap-2 text-xs">
+          <div className="mt-4 grid grid-cols-2 gap-2 text-xs">
             {(Object.keys(MODE_LABELS) as PayMode[]).map((m) => (
               <div key={m} className="rounded-xl bg-white/8 px-2.5 py-2 min-w-0">
                 <div className="text-sky-200/80">{MODE_LABELS[m]}</div>

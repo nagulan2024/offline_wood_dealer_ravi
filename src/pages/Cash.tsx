@@ -15,6 +15,7 @@ import { BarChart } from '../components/BarChart'
 import { PayBadge, PaySelect } from '../components/Bank'
 import { CASH, payLabel, type PayChoice } from '../lib/banks'
 import { Line } from './CashBook'
+import { BankAccountsSection } from './BankAccounts'
 
 const KIND_TONE: Record<PersonalKind, Tone> = { opening: 'green', add: 'green', received: 'green', withdraw: 'violet', deposit: 'blue', credit: 'amber' }
 const rs = (n: number) => money(n).replace('₹', 'Rs ')
@@ -167,7 +168,7 @@ function CapitalDashboard() {
           <PiggyBank className="text-amber-600 shrink-0" size={28} />
           <div className="flex-1 text-sm text-amber-900">
             <div className="font-semibold">Start by entering your capital amount</div>
-            The money you start with, for example ₹10,00,000. Each deposit or credit you give reduces it; money received back adds to it.
+            The money you start with in cash and in each bank account, for example ₹5,00,000 in SBI. Add one opening capital for each account. Each deposit or credit you give reduces it; money received back adds to it.
           </div>
           <button className="btn-primary" onClick={() => setEditing({ kind: 'opening' })}>
             <Plus size={16} /> Opening capital
@@ -215,6 +216,8 @@ function CapitalDashboard() {
           </dl>
         </SectionCard>
       </div>
+
+      <BankAccountsSection title="Capital by bank account" accounts={data.bankAccounts} rows={all} cash={sum(all.filter((r) => r.mode === 'cash'), (r) => r.amount)} />
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 mb-5">
         <StatCard label="Capital" value={money(total.capital)} sub="Opening + added" icon={<PiggyBank size={20} />} tone="green" />
@@ -297,7 +300,7 @@ function CapitalDashboard() {
           <DataTable columns={columns.filter((c) => c.key !== 'in' && c.key !== 'out')} rows={rows} rowKey={(r) => r.id} onRowClick={edit} empty={empty} />
         </div>
       </SectionCard>
-      {editing && <EntryForm editing={editing} hasOpening={!!opening && opening.id !== editing.capital?.id} onClose={() => setEditing(null)} />}
+      {editing && <EntryForm editing={editing} hasOpening={!!opening} onClose={() => setEditing(null)} />}
     </>
   )
 }
@@ -332,11 +335,12 @@ function EntryForm({ editing, hasOpening, onClose }: { editing: Editing; hasOpen
   const { toast } = useUi()
   const existing = editing.capital || editing.personal
   // An existing entry stays in its own table: capital types or personal types.
+  // Opening capital can be entered once for cash and once for each bank account.
   const kinds: PersonalKind[] = editing.capital
-    ? CAPITAL_KINDS.filter((t) => t !== 'opening' || !hasOpening)
+    ? CAPITAL_KINDS
     : editing.personal
       ? ['deposit', 'credit', 'received']
-      : (['opening', 'add', 'deposit', 'credit', 'received', 'withdraw'] as PersonalKind[]).filter((t) => (t === 'opening' ? !hasOpening : t === 'add' || t === 'withdraw' ? hasOpening : true))
+      : (['opening', 'add', 'deposit', 'credit', 'received', 'withdraw'] as PersonalKind[]).filter((t) => (t === 'add' || t === 'withdraw' ? hasOpening : true))
   const [f, setF] = useState({ date: existing?.date || today(), kind: editing.kind, amount: existing ? String(existing.amount) : '', person: editing.personal?.person || '', notes: existing?.notes || '' })
   const [pay, setPay] = useState<PayChoice>(existing ? { mode: existing.mode, bankAccountId: existing.bankAccountId } : CASH)
   const [err, setErr] = useState('')
