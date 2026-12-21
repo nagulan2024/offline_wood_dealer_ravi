@@ -1,4 +1,4 @@
-import type { Party, PartyType } from './db'
+import type { PayMode, Party, PartyType } from './db'
 import { inRange, monthKey, round2, toTons } from './format'
 import { useStore, type AllData } from './store'
 
@@ -142,4 +142,91 @@ export const matches = (q: string, ...fields: (string | number | undefined)[]) =
   const s = q.trim().toLowerCase()
   if (!s) return true
   return fields.some((f) => String(f ?? '').toLowerCase().includes(s))
+}
+
+/** Wood in stock, in tons: everything bought minus everything sold, up to a date if given. */
+export function stockTons(d: AllData, upTo?: string) {
+  const ok = (x: { date: string }) => !upTo || x.date <= upTo
+  return round2(sum(d.purchases.filter(ok), (x) => toTons(x.quantity, x.unit)) - sum(d.sales.filter(ok), (x) => toTons(x.quantity, x.unit)))
+}
+
+export type CashKind = 'capital' | 'withdraw' | 'receipt' | 'supplier' | 'lorry' | 'labour' | 'other'
+
+export interface CashRow {
+  id: string
+  date: string
+  at: number
+  kind: CashKind
+  title: string
+  detail: string
+  mode: PayMode
+  bankAccountId?: number
+  /** Money in (+) or out (−). */
+  amount: number
+  /** Balance after this row, from the very first entry. */
+  balance: number
+}
+
+export const CASH_KIND_LABELS: Record<CashKind, string> = {
+  capital: 'Capital added',
+  withdraw: 'Capital withdrawn',
+  receipt: 'Customer receipt',
+  supplier: 'Supplier payment',
+  lorry: 'Lorry charges',
+  labour: 'Labour charges',
+  other: 'Other expense',
+}
+
+/**
+ * Every movement of money, oldest first, with a running balance:
+ * capital added − capital withdrawn − supplier payments + customer receipts − lorry − labour − other expenses.
+ * Payments come from each bill's payment history, so a later "Pay" or "Receive" counts on its own date.
+ */
+export function cashBook(d: AllData): CashRow[] {
+  const rows: Omit<CashRow, 'balance'>[] = []
+  for (const c of d.capital) {
+    const out = c.type === 'withdraw'
+    rows.push({ id: `c${c.id}`, date: c.date, at: c.createdAt, kind: out ? 'withdraw' : 'capital', title: c.type === 'opening' ? 'Opening capital' : out ? 'Capital withdrawn' : 'Capital added', detail: c.notes || '', mode: c.mode, bankAccountId: c.bankAccountId, amount: out ? -c.amount : c.amount })
+  }
+  const trades = (list: AllData['sales'], sign: 1 | -1) => {
+    for (const t of list)
+      t.payments.forEach((p, i) =>
+        rows.push({ id: `${sign > 0 ? 's' : 'p'}${t.id}-${i}`, date: p.date, at: t.createdAt + i, kind: sign > 0 ? 'receipt' : 'supplier', title: t.partyName, detail: [t.billNo, p.note].filter(Boolean).join(' · '), mode: p.mode, bankAccountId: p.bankAccountId, amount: sign * p.amount }),
+      )
+  }
+  trades(d.sales, 1)
+  trades(d.purchases, -1)
+  for (const e of d.expenses) rows.push({ id: `e${e.id}`, date: e.date, at: e.createdAt, kind: e.category, title: e.paidTo, detail: [e.vehicleNo, e.notes].filter(Boolean).join(' · '), mode: e.mode, bankAccountId: e.bankAccountId, amount: -e.amount })
+  rows.sort((a, b) => a.date.localeCompare(b.date) || a.at - b.at || a.id.localeCompare(b.id))
+  let bal = 0
+  return rows.map((r) => ({ ...r, amount: round2(r.amount), balance: (bal = round2(bal + r.amount)) }))
+}
+
+export interface CashSummary {
+  capitalAdded: number
+  capitalWithdrawn: number
+  receipts: number
+  supplierPayments: number
+  lorry: number
+  labour: number
+  other: number
+  balance: number
+  byMode: Record<PayMode, number>
+}
+
+export function cashSummary(rows: CashRow[]): CashSummary {
+  const of = (...k: CashKind[]) => round2(Math.abs(sum(rows.filter((r) => k.includes(r.kind)), (r) => r.amount)))
+  const byMode = { cash: 0, bank: 0, upi: 0 }
+  for (const r of rows) byMode[r.mode] = round2(byMode[r.mode] + r.amount)
+  return {
+    capitalAdded: of('capital'),
+    capitalWithdrawn: of('withdraw'),
+    receipts: of('receipt'),
+    supplierPayments: of('supplier'),
+    lorry: of('lorry'),
+    labour: of('labour'),
+    other: of('other'),
+    balance: sum(rows, (r) => r.amount),
+    byMode,
+  }
 }

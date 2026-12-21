@@ -5,6 +5,7 @@ export type Unit = 'ton' | 'kg'
 export type PayMode = 'cash' | 'bank' | 'upi'
 export type PartyType = 'supplier' | 'customer'
 export type ExpenseCategory = 'lorry' | 'labour' | 'other'
+export type CapitalType = 'opening' | 'add' | 'withdraw'
 
 export interface User {
   id?: number
@@ -30,6 +31,7 @@ export interface PaymentEntry {
   date: string
   amount: number
   mode: PayMode
+  bankAccountId?: number
   note?: string
 }
 
@@ -49,7 +51,14 @@ export interface Trade {
   paid: number
   balance: number
   mode: PayMode
+  /** Which of the dealer's bank accounts, for bank and UPI. */
+  bankAccountId?: number
   notes?: string
+  /** Weighbridge: gross (lorry + wood) and tare (empty lorry), both in kg. Net = gross − tare. */
+  grossWeight?: number
+  tareWeight?: number
+  slipNo?: string
+  hasPhoto?: boolean
   payments: PaymentEntry[]
   createdAt: number
   createdBy: string
@@ -63,10 +72,41 @@ export interface Expense {
   paidTo: string
   amount: number
   mode: PayMode
+  bankAccountId?: number
   vehicleNo?: string
   notes?: string
   createdAt: number
   createdBy: string
+}
+
+/** Owner's money put into (opening, add) or taken out of (withdraw) the business. */
+export interface CapitalEntry {
+  id?: number
+  date: string
+  type: CapitalType
+  amount: number
+  mode: PayMode
+  bankAccountId?: number
+  notes?: string
+  createdAt: number
+  createdBy: string
+}
+
+/** One of the dealer's own bank accounts. */
+export interface BankAccount {
+  id?: number
+  /** Code from the built-in bank list (sbi, hdfc, ...) or 'other'. */
+  bank: string
+  bankName: string
+  holder?: string
+  accountNo?: string
+  ifsc?: string
+  branch?: string
+  upiId?: string
+  /** Optional uploaded logo (data URL); otherwise the built-in badge is shown. */
+  logo?: string
+  active: boolean
+  createdAt: number
 }
 
 export interface BusinessProfile {
