@@ -1,7 +1,7 @@
 import { useState, type FormEvent, type ReactNode } from 'react'
 import { Eye, EyeOff, Lock, ShieldCheck, User, WifiOff } from 'lucide-react'
 import { useAuth } from '../lib/auth'
-import { DEMO } from '../lib/api'
+import { DEMO, DEMO_EMPTY } from '../lib/api'
 import { useBusiness } from '../lib/store'
 import { isPin, PIN_MSG, pinDigits } from '../lib/format'
 
@@ -60,8 +60,8 @@ function PasswordInput({ value, onChange, placeholder, autoComplete, id, pin = f
 
 export function LoginPage() {
   const { login } = useAuth()
-  const [username, setUsername] = useState(DEMO ? 'ravi' : '')
-  const [password, setPassword] = useState(DEMO ? '1234' : '')
+  const [username, setUsername] = useState(DEMO && !DEMO_EMPTY ? 'ravi' : '')
+  const [password, setPassword] = useState(DEMO && !DEMO_EMPTY ? '1234' : '')
   const [remember, setRemember] = useState(false)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -95,7 +95,7 @@ export function LoginPage() {
         <button className="btn-primary w-full h-12 text-base" disabled={busy}>
           {busy ? 'Signing in…' : 'Sign in'}
         </button>
-        {DEMO && <p className="text-sm text-brand-800 bg-brand-50 rounded-xl px-3 py-2 text-center">Demo with sample data: username <b>ravi</b>, password <b>1234</b>. Just press Sign in.</p>}
+        {DEMO && !DEMO_EMPTY && <p className="text-sm text-brand-800 bg-brand-50 rounded-xl px-3 py-2 text-center">Demo with sample data: username <b>ravi</b>, password <b>1234</b>. Just press Sign in.</p>}
         <p className="text-xs text-slate-500 text-center pt-2">Forgot the password? The owner can reset staff passwords from Settings.</p>
       </form>
     </AuthShell>

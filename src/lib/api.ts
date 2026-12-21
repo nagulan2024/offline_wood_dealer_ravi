@@ -31,6 +31,7 @@ export function setToken(token: string | null, remember = false) {
 
 /** The online demo (npm run build:demo) has no server: its answers come from sample data in the browser. */
 export const DEMO = !!import.meta.env.VITE_DEMO
+export const DEMO_EMPTY = DEMO && !!import.meta.env.VITE_DEMO_EMPTY
 
 let onUnauthorized: () => void = () => {}
 export const setUnauthorizedHandler = (fn: () => void) => (onUnauthorized = fn)

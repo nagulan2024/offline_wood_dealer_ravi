@@ -4,7 +4,7 @@ import {
   BarChart3, Briefcase, Building2, ChevronRight, Landmark, HandCoins, LayoutDashboard, LogOut, Menu, Settings, ShoppingCart, Truck, Users, Wallet, X, TrendingUp, WifiOff,
 } from 'lucide-react'
 import { useAuth } from '../lib/auth'
-import { DEMO } from '../lib/api'
+import { DEMO, DEMO_EMPTY } from '../lib/api'
 import { useBusiness } from '../lib/store'
 import { useOnline } from '../lib/hooks'
 
@@ -155,7 +155,7 @@ export function Layout() {
         )}
         {DEMO && (
           <div className="mb-4 text-xs text-brand-900 bg-brand-50 border border-brand-200 rounded-xl px-3 py-2 no-print">
-            Online demo with sample data. You can add and change entries; they are cleared when the page reloads.
+            {DEMO_EMPTY ? 'Online demo, starting empty like a new install.' : 'Online demo with sample data.'} You can add and change entries; they are cleared when the page reloads.
           </div>
         )}
         <Outlet />

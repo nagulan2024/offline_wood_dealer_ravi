@@ -13,9 +13,13 @@ class DemoError extends Error {
 }
 
 const clone = <T,>(v: T): T => JSON.parse(JSON.stringify(v))
-const db: AllData = clone(sample as unknown as AllData)
-let business = { name: 'Firewood', owner: 'Ravichandran', phone: '', address: '', gstin: '' }
+/** The empty demo (npm run build:demo-empty) starts like a fresh install: setup first, no entries. */
+export const EMPTY = !!import.meta.env.VITE_DEMO_EMPTY
+const db: AllData = EMPTY ? { parties: [], purchases: [], sales: [], expenses: [], capital: [], personal: [], bankAccounts: [] } : clone(sample as unknown as AllData)
+let business = { name: EMPTY ? '' : 'Firewood', owner: 'Ravichandran', phone: '', address: '', gstin: '' }
 const owner = { id: 1, username: 'ravi', fullName: 'Ravichandran', role: 'owner' as const, active: true, createdAt: Date.now() }
+let needsSetup = EMPTY
+let pin = '1234'
 const r2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100
 let nextId = 100000
 const counters = { sales: db.sales.length + 1, purchases: db.purchases.length + 1 }
@@ -77,14 +81,25 @@ export async function demoApi<T>(path: string, opts: { method?: string; body?: u
   const parts = path.split('?')[0].split('/').filter(Boolean)
   const ok = (v: unknown) => clone(v) as T
 
-  if (path === '/status') return ok({ needsSetup: false, business })
+  if (path === '/status') return ok({ needsSetup, business: needsSetup ? null : business })
+  if (path === '/setup') {
+    if (!String(b.business || '').trim()) throw new DemoError(400, 'Business name is required')
+    if (!/^\d{4}$/.test(String(b.password))) throw new DemoError(400, 'Password must be a 4-digit number')
+    business = { ...business, name: String(b.business).trim(), owner: String(b.fullName || '').trim() }
+    owner.fullName = String(b.fullName || 'Owner').trim()
+    owner.username = String(b.username || 'owner').trim().toLowerCase()
+    pin = String(b.password)
+    needsSetup = false
+    return ok({ token: 'demo', user: owner })
+  }
   if (path === '/login') {
-    if (String(b.username).toLowerCase() !== 'ravi' || String(b.password) !== '1234') throw new DemoError(401, 'Wrong username or password. In the demo use ravi and 1234.')
+    if (String(b.username).toLowerCase() !== owner.username || String(b.password) !== pin) throw new DemoError(401, EMPTY ? 'Wrong username or password' : 'Wrong username or password. In the demo use ravi and 1234.')
     return ok({ token: 'demo', user: owner })
   }
   if (path === '/me') return ok({ user: owner })
   if (path === '/logout') return ok({ ok: true })
   if (path === '/data') return ok(db)
+  if (path === '/sample') throw new DemoError(400, 'Sample data is not part of this demo. Add your own entries.')
   if (path === '/settings/business') {
     if (method === 'PUT') business = { ...business, ...(b as typeof business) }
     return ok(business)
