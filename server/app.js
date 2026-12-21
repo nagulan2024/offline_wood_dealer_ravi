@@ -17,6 +17,12 @@ const str = (v, max = 500) => String(v ?? '').trim().slice(0, max)
 const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : NaN)
 const isDate = (v) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)
 const USERNAME = /^[a-z0-9._-]{3,40}$/
+/** Passwords are a 4-digit number (PIN). */
+const PIN = /^\d{4}$/
+const PIN_MSG = 'Password must be a 4-digit number'
+// A 4-digit PIN is easy to guess, so a username is locked for a while after a few wrong tries.
+const MAX_TRIES = 5
+const LOCK_MS = 5 * 60 * 1000
 
 const toPayment = (p) => ({ date: p.date, amount: p.amount, mode: p.mode, bankAccountId: p.bank_account_id ?? undefined, note: p.note || undefined })
 
@@ -55,10 +61,19 @@ export function createApp(db, { dbFile = '' } = {}) {
     res.json({ token: createSession(db, id, false), user: toUser(q('SELECT * FROM users WHERE id = ?').get(id)) })
   })
 
+  const failed = new Map() // username -> { count, until }
   app.post('/api/login', (req, res) => {
     const { username, password, remember } = req.body || {}
-    const u = q('SELECT * FROM users WHERE username = ?').get(str(username).toLowerCase())
-    if (!u || !verifyPassword(String(password || ''), u.salt, u.hash)) throw new HttpError(401, 'Wrong username or password')
+    const name = str(username).toLowerCase()
+    const f = failed.get(name)
+    if (f && f.until > Date.now()) throw new HttpError(429, `Too many wrong tries. Try again in ${Math.ceil((f.until - Date.now()) / 60000)} minutes.`)
+    const u = q('SELECT * FROM users WHERE username = ?').get(name)
+    if (!u || !verifyPassword(String(password || ''), u.salt, u.hash)) {
+      const count = (f && f.until > 0 && f.until <= Date.now() ? 0 : f?.count || 0) + 1
+      failed.set(name, { count: count >= MAX_TRIES ? 0 : count, until: count >= MAX_TRIES ? Date.now() + LOCK_MS : 0 })
+      throw new HttpError(401, count >= MAX_TRIES ? 'Too many wrong tries. Try again in 5 minutes.' : 'Wrong username or password')
+    }
+    failed.delete(name)
     if (!u.active) throw new HttpError(403, 'This account is disabled. Ask the owner to enable it.')
     q('DELETE FROM sessions WHERE expires_at < ?').run(Date.now())
     res.json({ token: createSession(db, u.id, !!remember), user: toUser(u) })
@@ -75,7 +90,7 @@ export function createApp(db, { dbFile = '' } = {}) {
     const { current, next } = req.body || {}
     const u = q('SELECT * FROM users WHERE id = ?').get(req.user.id)
     if (!verifyPassword(String(current || ''), u.salt, u.hash)) bad('Current password is wrong')
-    if (String(next || '').length < 6) bad('New password must be at least 6 characters')
+    if (!PIN.test(String(next ?? ''))) bad(`New ${PIN_MSG.toLowerCase()}`)
     const { salt, hash } = hashPassword(String(next))
     q('UPDATE users SET salt = ?, hash = ? WHERE id = ?').run(salt, hash, u.id)
     q('DELETE FROM sessions WHERE user_id = ? AND token != ?').run(u.id, req.token)
@@ -434,7 +449,7 @@ export function createApp(db, { dbFile = '' } = {}) {
     const u = { fullName: str(fullName, 120), username: str(username, 40).toLowerCase(), password: String(password || '') }
     if (!u.fullName) bad('Full name is required')
     if (!USERNAME.test(u.username)) bad('Username: at least 3 letters or numbers, no spaces')
-    if (u.password.length < 6) bad('Password must be at least 6 characters')
+    if (!PIN.test(u.password)) bad(PIN_MSG)
     if (q('SELECT id FROM users WHERE username = ?').get(u.username)) bad('That username is already taken')
     return u
   }
@@ -462,7 +477,7 @@ export function createApp(db, { dbFile = '' } = {}) {
       if (!b.active) q('DELETE FROM sessions WHERE user_id = ?').run(u.id)
     }
     if (b.password !== undefined) {
-      if (String(b.password).length < 6) bad('Password must be at least 6 characters')
+      if (!PIN.test(String(b.password))) bad(PIN_MSG)
       const { salt, hash } = hashPassword(String(b.password))
       q('UPDATE users SET salt = ?, hash = ? WHERE id = ?').run(salt, hash, u.id)
     }

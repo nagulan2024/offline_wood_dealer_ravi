@@ -47,16 +47,16 @@ after(() => {
 
 test('first run setup creates the owner and signs in', async () => {
   assert.equal((await call('/status')).data.needsSetup, true)
-  const r = await call('/setup', { body: { business: 'Ravi Timber', fullName: 'Ravi', username: 'Ravi', password: 'secret123' } })
+  const r = await call('/setup', { body: { business: 'Ravi Timber', fullName: 'Ravi', username: 'Ravi', password: '1234' } })
   assert.equal(r.status, 200)
   assert.equal(r.data.user.role, 'owner')
   owner = r.data.token
-  assert.equal((await call('/setup', { body: { business: 'X', fullName: 'X', username: 'xx1', password: 'secret123' } })).status, 409)
+  assert.equal((await call('/setup', { body: { business: 'X', fullName: 'X', username: 'xx1', password: '1234' } })).status, 409)
 })
 
 test('login checks the password and protects the API', async () => {
   assert.equal((await call('/login', { body: { username: 'ravi', password: 'wrong' } })).status, 401)
-  assert.equal((await call('/login', { body: { username: 'ravi', password: 'secret123' } })).status, 200)
+  assert.equal((await call('/login', { body: { username: 'ravi', password: '1234' } })).status, 200)
   assert.equal((await call('/data')).status, 401)
 })
 
@@ -81,8 +81,8 @@ test('paid more than total is refused', async () => {
 })
 
 test('staff can add entries but cannot delete, manage users or back up', async () => {
-  assert.equal((await call('/users', { token: owner, body: { fullName: 'Staff', username: 'staff1', password: 'staff123', role: 'staff' } })).status, 200)
-  const staff = (await call('/login', { body: { username: 'staff1', password: 'staff123' } })).data.token
+  assert.equal((await call('/users', { token: owner, body: { fullName: 'Staff', username: 'staff1', password: '5678', role: 'staff' } })).status, 200)
+  const staff = (await call('/login', { body: { username: 'staff1', password: '5678' } })).data.token
   const e = await call('/expenses', { token: staff, body: { date: '2026-12-01', category: 'lorry', paidTo: 'Mani', amount: 3000 } })
   assert.equal(e.status, 200)
   assert.equal((await call(`/expenses/${e.data.id}`, { token: staff, method: 'DELETE' })).status, 403)
@@ -97,14 +97,14 @@ test('backup and restore round trip', async () => {
   await call('/wipe', { token: owner, body: {} })
   assert.equal((await call('/data', { token: owner })).data.sales.length, 0)
   assert.equal((await call('/restore', { token: owner, body: backup })).status, 200)
-  const t = (await call('/login', { body: { username: 'ravi', password: 'secret123' } })).data.token
+  const t = (await call('/login', { body: { username: 'ravi', password: '1234' } })).data.token
   const all = (await call('/data', { token: t })).data
   assert.equal(all.sales.length, 1)
   assert.equal(all.sales[0].payments.length, 2)
 })
 
 test('sample data loads into an empty database', async () => {
-  const t = (await call('/login', { body: { username: 'ravi', password: 'secret123' } })).data.token
+  const t = (await call('/login', { body: { username: 'ravi', password: '1234' } })).data.token
   await call('/wipe', { token: t, body: {} })
   assert.equal((await call('/sample', { token: t, body: {} })).status, 200)
   const all = (await call('/data', { token: t })).data
@@ -112,7 +112,7 @@ test('sample data loads into an empty database', async () => {
 })
 
 test('weighbridge: net weight fills quantity and total = net x rate', async () => {
-  const t = (await call('/login', { body: { username: 'ravi', password: 'secret123' } })).data.token
+  const t = (await call('/login', { body: { username: 'ravi', password: '1234' } })).data.token
   // 15,000 kg - 6,000 kg = 9,000 kg = 9 ton; at Rs 5,000 per ton = Rs 45,000
   const r = await call('/trades/purchases', { token: t, body: { date: '2026-12-03', partyName: 'Weigh Test', quantity: 1, unit: 'ton', rate: 5000, grossWeight: 15000, tareWeight: 6000, slipNo: 'WB-77', vehicleNo: 'tn 01 ab 1234' } })
   assert.equal(r.status, 200)
@@ -146,7 +146,7 @@ test('weighbridge: net weight fills quantity and total = net x rate', async () =
 })
 
 test('capital: owner only, one opening entry, hidden from staff', async () => {
-  const t = (await call('/login', { body: { username: 'ravi', password: 'secret123' } })).data.token
+  const t = (await call('/login', { body: { username: 'ravi', password: '1234' } })).data.token
   await call('/wipe', { token: t, body: {} })
   const open = await call('/capital', { token: t, body: { date: '2026-12-01', type: 'opening', amount: 1000000, mode: 'bank' } })
   assert.equal(open.status, 200)
@@ -154,7 +154,7 @@ test('capital: owner only, one opening entry, hidden from staff', async () => {
   assert.equal((await call('/capital', { token: t, body: { date: '2026-12-02', type: 'withdraw', amount: 20000 } })).status, 200)
   assert.equal((await call(`/capital/${open.data.id}`, { token: t, method: 'PUT', body: { ...open.data, amount: 900000 } })).data.amount, 900000)
   assert.equal((await call('/data', { token: t })).data.capital.length, 2)
-  const staff = (await call('/login', { body: { username: 'staff1', password: 'staff123' } })).data.token
+  const staff = (await call('/login', { body: { username: 'staff1', password: '5678' } })).data.token
   assert.equal((await call('/data', { token: staff })).data.capital.length, 0)
   assert.equal((await call('/capital', { token: staff, body: { date: '2026-12-02', type: 'add', amount: 1 } })).status, 403)
   const backup = (await call('/backup?format=json', { token: t })).data
@@ -162,12 +162,12 @@ test('capital: owner only, one opening entry, hidden from staff', async () => {
   await call('/wipe', { token: t, body: {} })
   assert.equal((await call('/data', { token: t })).data.capital.length, 0)
   assert.equal((await call('/restore', { token: t, body: backup })).status, 200)
-  const t2 = (await call('/login', { body: { username: 'ravi', password: 'secret123' } })).data.token
+  const t2 = (await call('/login', { body: { username: 'ravi', password: '1234' } })).data.token
   assert.equal((await call('/data', { token: t2 })).data.capital.length, 2)
 })
 
 test('personal transactions: owner only, kept in backups', async () => {
-  const t = (await call('/login', { body: { username: 'ravi', password: 'secret123' } })).data.token
+  const t = (await call('/login', { body: { username: 'ravi', password: '1234' } })).data.token
   await call('/wipe', { token: t, body: {} })
   const dep = await call('/personal', { token: t, body: { date: '2026-12-03', type: 'deposit', person: 'Indian Bank FD', amount: 200000, mode: 'bank' } })
   assert.equal(dep.status, 200)
@@ -177,7 +177,7 @@ test('personal transactions: owner only, kept in backups', async () => {
   assert.equal((await call('/personal', { token: t, body: { date: '2026-12-04', type: 'credit', amount: 0 } })).status, 400)
   assert.equal((await call(`/personal/${dep.data.id}`, { token: t, method: 'PUT', body: { ...dep.data, amount: 150000 } })).data.amount, 150000)
   assert.equal((await call('/data', { token: t })).data.personal.length, 2)
-  const staff = (await call('/login', { body: { username: 'staff1', password: 'staff123' } })).data.token
+  const staff = (await call('/login', { body: { username: 'staff1', password: '5678' } })).data.token
   assert.equal((await call('/data', { token: staff })).data.personal.length, 0)
   assert.equal((await call('/personal', { token: staff, body: { date: '2026-12-02', type: 'received', amount: 1 } })).status, 403)
   const sheets = await readSheets(Buffer.from(await (await fetch(base + '/backup', { headers: { Authorization: `Bearer ${t}` } })).arrayBuffer()))
@@ -185,7 +185,7 @@ test('personal transactions: owner only, kept in backups', async () => {
   await call('/wipe', { token: t, body: {} })
   assert.equal((await call('/data', { token: t })).data.personal.length, 0)
   assert.equal((await call('/restore', { token: t, body: { format: 'sheets', sheets } })).status, 200)
-  const t2 = (await call('/login', { body: { username: 'ravi', password: 'secret123' } })).data.token
+  const t2 = (await call('/login', { body: { username: 'ravi', password: '1234' } })).data.token
   const back = (await call('/data', { token: t2 })).data.personal
   assert.equal(back.length, 2)
   assert.equal(back.find((p) => p.type === 'deposit').amount, 150000)
@@ -209,8 +209,8 @@ test('older databases get the new weighbridge columns', async () => {
 })
 
 test('bank accounts: saved by the owner, named on bank and UPI entries', async () => {
-  const t = (await call('/login', { body: { username: 'ravi', password: 'secret123' } })).data.token
-  const staff = (await call('/login', { body: { username: 'staff1', password: 'staff123' } })).data.token
+  const t = (await call('/login', { body: { username: 'ravi', password: '1234' } })).data.token
+  const staff = (await call('/login', { body: { username: 'staff1', password: '5678' } })).data.token
   assert.equal((await call('/bank-accounts', { token: staff, body: { bankName: 'SBI' } })).status, 403)
   assert.equal((await call('/bank-accounts', { token: t, body: { bankName: 'SBI', ifsc: 'bad' } })).status, 400)
   const sbi = await call('/bank-accounts', { token: t, body: { bank: 'sbi', bankName: 'State Bank of India', accountNo: '3012 3456 789', ifsc: 'sbin0001234', branch: 'Salem', upiId: 'ravi@sbi' } })
@@ -240,8 +240,8 @@ test('automatic backup: schedule, folder, keeps the last copies', async () => {
   const fs = await import('node:fs')
   const os = await import('node:os')
   const path = await import('node:path')
-  const t = (await call('/login', { body: { username: 'ravi', password: 'secret123' } })).data.token
-  const staff = (await call('/login', { body: { username: 'staff1', password: 'staff123' } })).data.token
+  const t = (await call('/login', { body: { username: 'ravi', password: '1234' } })).data.token
+  const staff = (await call('/login', { body: { username: 'staff1', password: '5678' } })).data.token
   assert.equal((await call('/auto-backup', { token: staff })).status, 403)
   assert.equal((await call('/auto-backup', { token: t })).data.every, 'off')
   assert.equal((await call('/auto-backup', { token: t, method: 'PUT', body: { every: 'weekly', folder: 'relative/path', keep: 3 } })).status, 400)
@@ -265,12 +265,12 @@ test('automatic backup: schedule, folder, keeps the last copies', async () => {
   assert.ok(s.last.file.endsWith('.xlsx'))
   const sheets = await readSheets(fs.readFileSync(s.last.file))
   assert.equal((await call('/restore', { token: t, body: { format: 'sheets', sheets } })).status, 200)
-  const t2 = (await call('/login', { body: { username: 'ravi', password: 'secret123' } })).data.token
+  const t2 = (await call('/login', { body: { username: 'ravi', password: '1234' } })).data.token
   assert.equal((await call('/auto-backup', { token: t2 })).data.folder, folder)
 })
 
 test('Excel backup: opens as a workbook and restores everything, photos included', async () => {
-  const t = (await call('/login', { body: { username: 'ravi', password: 'secret123' } })).data.token
+  const t = (await call('/login', { body: { username: 'ravi', password: '1234' } })).data.token
   await call('/wipe', { token: t, body: {} })
   await call('/sample', { token: t, body: {} })
   const p = (await call('/data', { token: t })).data.purchases[0]
@@ -284,8 +284,24 @@ test('Excel backup: opens as a workbook and restores everything, photos included
   await call('/wipe', { token: t, body: {} })
   assert.equal((await call('/restore', { token: t, body: { format: 'sheets', sheets: { ...sheets, 'Read me': [['x', 'y']] } } })).status, 400)
   assert.equal((await call('/restore', { token: t, body: { format: 'sheets', sheets } })).status, 200)
-  const t2 = (await call('/login', { body: { username: 'ravi', password: 'secret123' } })).data.token
+  const t2 = (await call('/login', { body: { username: 'ravi', password: '1234' } })).data.token
   const after = (await call('/data', { token: t2 })).data
   assert.deepEqual(after, before)
   assert.equal((await call(`/trades/purchases/${p.id}/photo`, { token: t2 })).data.data, bigPhoto)
+})
+
+test('passwords are a 4-digit PIN, and a username locks after 5 wrong tries', async () => {
+  const t = (await call('/login', { body: { username: 'ravi', password: '1234' } })).data.token
+  for (const bad of ['123', '12345', 'abcd', '12a4', ''])
+    assert.equal((await call('/users', { token: t, body: { fullName: 'Pin Test', username: 'pintest', password: bad } })).status, 400, bad)
+  assert.equal((await call('/users', { token: t, body: { fullName: 'Pin Test', username: 'pintest', password: '0007' } })).status, 200)
+  const p = (await call('/login', { body: { username: 'pintest', password: '0007' } })).data.token
+  assert.equal((await call('/me/password', { token: p, body: { current: '0007', next: 'secret' } })).status, 400)
+  assert.equal((await call('/me/password', { token: p, body: { current: '0007', next: '4321' } })).status, 200)
+  for (let i = 0; i < 4; i++) assert.equal((await call('/login', { body: { username: 'pintest', password: '9999' } })).status, 401)
+  assert.equal((await call('/login', { body: { username: 'pintest', password: '9999' } })).status, 401)
+  // Locked now: even the right PIN is refused for a while.
+  assert.equal((await call('/login', { body: { username: 'pintest', password: '4321' } })).status, 429)
+  // Other users are not affected.
+  assert.equal((await call('/login', { body: { username: 'ravi', password: '1234' } })).status, 200)
 })

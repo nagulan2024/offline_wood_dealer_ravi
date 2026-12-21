@@ -105,3 +105,9 @@ export const CATEGORY_LABELS = { lorry: 'Lorry charges', labour: 'Labour charges
 export const CAPITAL_LABELS = { opening: 'Opening capital', add: 'Capital added', withdraw: 'Capital withdrawn' } as const
 /** Weights in kg with Indian grouping, e.g. 15,000 kg. */
 export const kg = (n: number) => `${new Intl.NumberFormat('en-IN', { maximumFractionDigits: 3 }).format(n || 0)} kg`
+
+/** Passwords are a 4-digit number (PIN). */
+export const isPin = (s: string) => /^\d{4}$/.test(s)
+export const PIN_MSG = 'Password must be a 4-digit number'
+/** Keeps only digits, at most 4: for typing a PIN. */
+export const pinDigits = (v: string) => v.replace(/\D/g, '').slice(0, 4)

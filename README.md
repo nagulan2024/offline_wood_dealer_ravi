@@ -23,7 +23,7 @@ On a phone, open the address shown in that window or in **Settings → Open on p
 
 | Module | What it does |
 | --- | --- |
-| Login | First-run setup creates the owner. Passwords are hashed (PBKDF2) on the server. Sessions expire after 30 minutes idle unless "keep me signed in" is ticked. |
+| Login | First-run setup creates the owner. **Passwords are a 4-digit number** (typed twice to confirm), hashed (PBKDF2) on the server. After 5 wrong tries a username is locked for 5 minutes. Older, longer passwords still sign in until changed in Settings. Sessions expire after 30 minutes idle unless "keep me signed in" is ticked. |
 | Dashboard | Home screen with two module cards that open their own dashboards: **Business** (sales and purchases today, income and payments this month) and **Cash & Capital** (owner: capital balance, capital put in, deposits, what others owe). Below: wood in stock, customer and supplier outstanding, profit this month, recent activity, quick add. |
 | Business dashboard | One dashboard for the business module with a tab for each part, each showing only its own figures: **Sales** (today, this month, received, customer dues, 6-month chart, recent sales), **Purchases** (same for suppliers), **Income** (income and money received, 12-month chart), **Outgoing Payments** (lorry, labour, other; who was paid most; recent payments) and **Cash book** (owner: business money in and out, bank account balances).
 | Purchases | Date, supplier, wood/item, lorry no, quantity in ton or kg, rate, **total = qty × rate**, amount paid, **balance = total − paid**, cash/bank/UPI. Pay later against a bill. Bill PDF. |

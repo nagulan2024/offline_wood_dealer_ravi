@@ -8,7 +8,7 @@ import { downloadBlob, exportBookExcel, exportBookPDF, printBook } from '../lib/
 import { fullReport } from '../lib/fullReport'
 import { readXlsxSheets } from '../lib/readXlsx'
 import { useAllData } from '../lib/data'
-import { rangeLabel } from '../lib/format'
+import { isPin, PIN_MSG, pinDigits, rangeLabel } from '../lib/format'
 import { DateRangePicker, useDateRange } from '../components/Filters'
 import { Badge, Field, Modal, PageHeader, Segmented, useUi } from '../components/ui'
 import { SectionCard } from '../components/Layout'
@@ -95,7 +95,7 @@ function PasswordCard() {
   const save = async (e: FormEvent) => {
     e.preventDefault()
     setErr('')
-    if (f.next.length < 6) return setErr('New password must be at least 6 characters')
+    if (!isPin(f.next)) return setErr(`New ${PIN_MSG.toLowerCase()}`)
     if (f.next !== f.confirm) return setErr('New passwords do not match')
     try {
       await api('/me/password', { body: { current: f.current, next: f.next } })
@@ -110,13 +110,13 @@ function PasswordCard() {
       <CardHead icon={<KeyRound size={20} />} title="My account" text={`Signed in as ${user?.username} (${user?.role}). Change your password here.`} />
       <form onSubmit={save} className="px-4 sm:px-5 pb-5 grid sm:grid-cols-3 gap-4">
         <Field label="Current password">
-          <input className="input" type="password" value={f.current} onChange={(e) => setF({ ...f, current: e.target.value })} autoComplete="current-password" required />
+          <input className="input" type="password" inputMode="numeric" value={f.current} onChange={(e) => setF({ ...f, current: e.target.value })} autoComplete="current-password" required />
         </Field>
-        <Field label="New password">
-          <input className="input" type="password" value={f.next} onChange={(e) => setF({ ...f, next: e.target.value })} autoComplete="new-password" required />
+        <Field label="New password (4 digits)">
+          <input className="input" type="password" inputMode="numeric" maxLength={4} pattern="\d{4}" title="4-digit number" placeholder="4 digits" value={f.next} onChange={(e) => setF({ ...f, next: pinDigits(e.target.value) })} autoComplete="new-password" required />
         </Field>
         <Field label="Confirm new">
-          <input className="input" type="password" value={f.confirm} onChange={(e) => setF({ ...f, confirm: e.target.value })} autoComplete="new-password" required />
+          <input className="input" type="password" inputMode="numeric" maxLength={4} pattern="\d{4}" title="4-digit number" placeholder="4 digits" value={f.confirm} onChange={(e) => setF({ ...f, confirm: pinDigits(e.target.value) })} autoComplete="new-password" required />
         </Field>
         {err && <div className="sm:col-span-3 text-sm text-red-700 bg-red-50 rounded-xl px-3 py-2">{err}</div>}
         <div className="sm:col-span-3 flex justify-end">
@@ -212,7 +212,7 @@ function UserForm({ onClose, onSaved }: { onClose: () => void; onSaved: () => vo
   const save = async (e: FormEvent) => {
     e.preventDefault()
     if (!/^[a-z0-9._-]{3,}$/i.test(f.username)) return setErr('Username: at least 3 letters or numbers, no spaces')
-    if (f.password.length < 6) return setErr('Password must be at least 6 characters')
+    if (!isPin(f.password)) return setErr(PIN_MSG)
     try {
       await api('/users', { body: f })
       toast(`${f.fullName} can now sign in`)
@@ -246,8 +246,8 @@ function UserForm({ onClose, onSaved }: { onClose: () => void; onSaved: () => vo
         <Field label="Username">
           <input className="input" value={f.username} onChange={(e) => setF({ ...f, username: e.target.value })} autoCapitalize="none" required />
         </Field>
-        <Field label="Password">
-          <input className="input" type="text" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} required />
+        <Field label="Password (4 digits)">
+          <input className="input" type="text" inputMode="numeric" maxLength={4} pattern="\d{4}" title="4-digit number" placeholder="4 digits" value={f.password} onChange={(e) => setF({ ...f, password: pinDigits(e.target.value) })} required />
         </Field>
         <Field label="Role">
           <select className="input" value={f.role} onChange={(e) => setF({ ...f, role: e.target.value as Role })}>
@@ -266,7 +266,7 @@ function ResetForm({ user, onClose }: { user: User; onClose: () => void }) {
   const [pw, setPw] = useState('')
   const save = async (e: FormEvent) => {
     e.preventDefault()
-    if (pw.length < 6) return toast('Password must be at least 6 characters', 'error')
+    if (!isPin(pw)) return toast(PIN_MSG, 'error')
     try {
       await api(`/users/${user.id}`, { method: 'PUT', body: { password: pw } })
       toast(`Password reset for ${user.fullName}`)
@@ -293,8 +293,8 @@ function ResetForm({ user, onClose }: { user: User; onClose: () => void }) {
       }
     >
       <form id="reset-form" onSubmit={save}>
-        <Field label="New password" hint="Tell the user their new password. They can change it from Settings.">
-          <input className="input" type="text" value={pw} onChange={(e) => setPw(e.target.value)} autoFocus required />
+        <Field label="New password (4 digits)" hint="Tell the user their new password. They can change it from Settings.">
+          <input className="input" type="text" inputMode="numeric" maxLength={4} pattern="\d{4}" title="4-digit number" placeholder="4 digits" value={pw} onChange={(e) => setPw(pinDigits(e.target.value))} autoFocus required />
         </Field>
       </form>
     </Modal>
