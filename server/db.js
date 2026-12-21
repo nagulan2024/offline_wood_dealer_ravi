@@ -107,6 +107,22 @@ export function openDb(file) {
     );
     CREATE INDEX IF NOT EXISTS capital_date ON capital(date);
 
+    -- the owner's personal transactions, kept apart from the business:
+    -- deposits and credits given reduce the capital balance, money received back adds to it
+    CREATE TABLE IF NOT EXISTS personal (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      date TEXT NOT NULL,
+      type TEXT NOT NULL CHECK (type IN ('deposit','credit','received')),
+      person TEXT NOT NULL DEFAULT '',
+      amount REAL NOT NULL,
+      mode TEXT NOT NULL DEFAULT 'cash',
+      bank_account_id INTEGER,
+      notes TEXT NOT NULL DEFAULT '',
+      created_at INTEGER NOT NULL,
+      created_by TEXT NOT NULL DEFAULT ''
+    );
+    CREATE INDEX IF NOT EXISTS personal_date ON personal(date);
+
     -- the dealer's own bank accounts; bank, UPI and capital entries can name one
     CREATE TABLE IF NOT EXISTS bank_accounts (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -180,6 +196,7 @@ export const toUser = (u) => u && { id: u.id, username: u.username, fullName: u.
 export const toParty = (p) => ({ id: p.id, type: p.type, name: p.name, phone: p.phone, address: p.address, openingBalance: p.opening_balance, notes: p.notes, createdAt: p.created_at })
 export const toExpense = (e) => ({ id: e.id, date: e.date, category: e.category, paidTo: e.paid_to, amount: e.amount, mode: e.mode, bankAccountId: e.bank_account_id ?? undefined, vehicleNo: e.vehicle_no, notes: e.notes, createdAt: e.created_at, createdBy: e.created_by })
 export const toCapital = (c) => ({ id: c.id, date: c.date, type: c.type, amount: c.amount, mode: c.mode, bankAccountId: c.bank_account_id ?? undefined, notes: c.notes, createdAt: c.created_at, createdBy: c.created_by })
+export const toPersonal = (p) => ({ id: p.id, date: p.date, type: p.type, person: p.person, amount: p.amount, mode: p.mode, bankAccountId: p.bank_account_id ?? undefined, notes: p.notes, createdAt: p.created_at, createdBy: p.created_by })
 export const toBankAccount = (a) => ({ id: a.id, bank: a.bank, bankName: a.bank_name, holder: a.holder, accountNo: a.account_no, ifsc: a.ifsc, branch: a.branch, upiId: a.upi_id, logo: a.logo || undefined, active: !!a.active, createdAt: a.created_at })
 export const toTrade = (t, payments = []) => ({
   id: t.id,

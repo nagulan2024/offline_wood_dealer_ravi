@@ -166,6 +166,33 @@ test('capital: owner only, one opening entry, hidden from staff', async () => {
   assert.equal((await call('/data', { token: t2 })).data.capital.length, 2)
 })
 
+test('personal transactions: owner only, kept in backups', async () => {
+  const t = (await call('/login', { body: { username: 'ravi', password: 'secret123' } })).data.token
+  await call('/wipe', { token: t, body: {} })
+  const dep = await call('/personal', { token: t, body: { date: '2026-12-03', type: 'deposit', person: 'Indian Bank FD', amount: 200000, mode: 'bank' } })
+  assert.equal(dep.status, 200)
+  assert.equal(dep.data.person, 'Indian Bank FD')
+  assert.equal((await call('/personal', { token: t, body: { date: '2026-12-04', type: 'credit', person: 'Murugan', amount: 5000 } })).status, 200)
+  assert.equal((await call('/personal', { token: t, body: { date: '2026-12-04', type: 'gift', amount: 5 } })).status, 400)
+  assert.equal((await call('/personal', { token: t, body: { date: '2026-12-04', type: 'credit', amount: 0 } })).status, 400)
+  assert.equal((await call(`/personal/${dep.data.id}`, { token: t, method: 'PUT', body: { ...dep.data, amount: 150000 } })).data.amount, 150000)
+  assert.equal((await call('/data', { token: t })).data.personal.length, 2)
+  const staff = (await call('/login', { body: { username: 'staff1', password: 'staff123' } })).data.token
+  assert.equal((await call('/data', { token: staff })).data.personal.length, 0)
+  assert.equal((await call('/personal', { token: staff, body: { date: '2026-12-02', type: 'received', amount: 1 } })).status, 403)
+  const sheets = await readSheets(Buffer.from(await (await fetch(base + '/backup', { headers: { Authorization: `Bearer ${t}` } })).arrayBuffer()))
+  assert.ok(sheets['Personal transactions'])
+  await call('/wipe', { token: t, body: {} })
+  assert.equal((await call('/data', { token: t })).data.personal.length, 0)
+  assert.equal((await call('/restore', { token: t, body: { format: 'sheets', sheets } })).status, 200)
+  const t2 = (await call('/login', { body: { username: 'ravi', password: 'secret123' } })).data.token
+  const back = (await call('/data', { token: t2 })).data.personal
+  assert.equal(back.length, 2)
+  assert.equal(back.find((p) => p.type === 'deposit').amount, 150000)
+  assert.equal((await call(`/personal/${back[0].id}`, { token: t2, method: 'DELETE' })).status, 200)
+  assert.equal((await call('/data', { token: t2 })).data.personal.length, 1)
+})
+
 test('older databases get the new weighbridge columns', async () => {
   const { DatabaseSync } = await import('node:sqlite')
   const fs = await import('node:fs')

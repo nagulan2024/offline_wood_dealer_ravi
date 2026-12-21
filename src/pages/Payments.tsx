@@ -1,4 +1,5 @@
-import { useMemo, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { HandCoins, Pencil, Plus, Trash2, Truck, Users, Receipt } from 'lucide-react'
 import type { Expense, ExpenseCategory } from '../lib/db'
 import { api } from '../lib/api'
@@ -23,7 +24,12 @@ export function PaymentsPage() {
   const [range, setRange] = useDateRange('month')
   const [q, setQ] = useState('')
   const [cat, setCat] = useState<'all' | ExpenseCategory>('all')
-  const [editing, setEditing] = useState<Expense | null | undefined>(undefined)
+  const [params, setParams] = useSearchParams()
+  // "+ Payment" on the dashboards opens the form straight away.
+  const [editing, setEditing] = useState<Expense | null | undefined>(() => (params.get('new') ? null : undefined))
+  useEffect(() => {
+    if (params.get('new')) setParams({}, { replace: true })
+  }, [params, setParams])
 
   const inPeriod = useMemo(() => (data?.expenses || []).filter((e) => inRange(e.date, range) && matches(q, e.paidTo, e.notes, e.vehicleNo)), [data, range, q])
   const rows = cat === 'all' ? inPeriod : inPeriod.filter((e) => e.category === cat)

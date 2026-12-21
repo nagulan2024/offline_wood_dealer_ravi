@@ -1,9 +1,9 @@
 // The full backup report: every part of the accounts in one PDF, Excel workbook or print-out.
 import type { ExportSpec } from './export'
-import { cashBook, cashSummary, groupByPeriod, outstanding, stockTons, sum, totalsFor, type AllData, type CashRow } from './data'
+import { cashBook, cashSummary, groupByPeriod, outstanding, PERSONAL_KIND_LABELS, personalBook, personalSummary, stockTons, sum, totalsFor, type AllData, type CashRow, type PersonalRow } from './data'
 import { accountLabel, payLabel } from './banks'
-import { CAPITAL_LABELS, CATEGORY_LABELS, fmtMonth, inRange, money, round2, toTons, type DateRange } from './format'
-import type { CapitalEntry, Expense, Trade } from './db'
+import { CATEGORY_LABELS, fmtMonth, inRange, money, round2, toTons, type DateRange } from './format'
+import type { Expense, Trade } from './db'
 import { CASH_KIND_LABELS } from './data'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -60,7 +60,9 @@ export function fullReport(d: AllData, range: DateRange, periodLabel: string): S
   payRows.sort((a, b) => a.date.localeCompare(b.date))
 
   const expenses = d.expenses.filter((x) => inRange(x.date, r)).slice().reverse()
-  const capital = d.capital.filter((x) => inRange(x.date, r)).slice().reverse()
+  const allPersonal = personalBook(d)
+  const personal = allPersonal.filter((x) => inRange(x.date, r))
+  const cap = personalSummary(allPersonal)
   const book = allCash.filter((x) => inRange(x.date, r))
   const months = groupByPeriod(d, r, 'month').slice().reverse()
 
@@ -80,11 +82,12 @@ export function fullReport(d: AllData, range: DateRange, periodLabel: string): S
         ['Profit / loss (sales - purchases - lorry - labour - other)', t.profit],
         ['Customer outstanding (today)', sum(cust, (x) => x.balance)],
         ['Supplier outstanding (today)', sum(supp, (x) => x.balance)],
-        ['Cash balance (today)', cash.balance],
+        ['Business cash in hand (today)', cash.balance],
         ['  Cash in hand', cash.byMode.cash],
         ['  Bank', cash.byMode.bank],
         ['  UPI', cash.byMode.upi],
         ...banks.map((a) => [`  ${a.bankName}${a.accountNo ? ` A/c ${a.accountNo}` : ''}`, round2(allCash.filter((x) => x.bankAccountId === a.id).reduce((s, x) => s + x.amount, 0))] as [string, number]),
+        ...(d.capital.length || d.personal?.length ? ([['Capital balance (today, personal)', cap.balance]] as [string, number][]) : []),
       ],
       columns: [
         { header: 'Item', value: (x: [string, number]) => x[0] },
@@ -139,22 +142,28 @@ export function fullReport(d: AllData, range: DateRange, periodLabel: string): S
       ],
     },
     {
-      title: 'Capital',
-      subtitle: sub,
+      title: 'Cash & Capital',
+      subtitle: `${sub} · the owner's own money, kept apart from the business`,
       filename: 'capital',
-      rows: capital,
+      rows: personal,
       columns: [
-        { header: 'Date', value: (x: CapitalEntry) => x.date, type: 'date' },
-        { header: 'Type', value: (x: CapitalEntry) => CAPITAL_LABELS[x.type] },
-        { header: 'Cash / bank', value: (x: CapitalEntry) => by(x.mode, x.bankAccountId) },
-        { header: 'Note', value: (x: CapitalEntry) => x.notes || '' },
-        { header: 'Amount', value: (x: CapitalEntry) => (x.type === 'withdraw' ? -x.amount : x.amount), type: 'money' },
+        { header: 'Date', value: (x: PersonalRow) => x.date, type: 'date' },
+        { header: 'Type', value: (x: PersonalRow) => PERSONAL_KIND_LABELS[x.kind] },
+        { header: 'Person / details', value: (x: PersonalRow) => [x.person, x.notes].filter(Boolean).join(' - ') },
+        { header: 'Cash / bank', value: (x: PersonalRow) => by(x.mode, x.bankAccountId) },
+        { header: 'Added', value: (x: PersonalRow) => (x.amount > 0 ? x.amount : ''), type: 'money' },
+        { header: 'Reduced', value: (x: PersonalRow) => (x.amount < 0 ? -x.amount : ''), type: 'money' },
+        { header: 'Balance', value: (x: PersonalRow) => x.balance, type: 'money' },
       ],
-      totals: { Date: 'Net', Amount: sum(capital, (x) => (x.type === 'withdraw' ? -x.amount : x.amount)) },
+      totals: { Date: 'Total', Added: sum(personal.filter((x) => x.amount > 0), (x) => x.amount), Reduced: sum(personal.filter((x) => x.amount < 0), (x) => -x.amount) },
+      summary: [
+        ['Capital balance now', rs(cap.balance)],
+        ['Others owe you (credit given - received back)', rs(cap.creditOutstanding)],
+      ],
     },
     {
       title: 'Cash book',
-      subtitle: `${sub} · running balance from the first entry`,
+      subtitle: `${sub} · business money only, running balance from the first entry`,
       filename: 'cash-book',
       rows: book,
       columns: [
@@ -167,7 +176,7 @@ export function fullReport(d: AllData, range: DateRange, periodLabel: string): S
         { header: 'Balance', value: (x: CashRow) => x.balance, type: 'money' },
       ],
       totals: { Date: 'Total', 'Money in': sum(book.filter((x) => x.amount > 0), (x) => x.amount), 'Money out': sum(book.filter((x) => x.amount < 0), (x) => -x.amount) },
-      summary: [['Current balance', rs(cash.balance)]],
+      summary: [['Business cash in hand', rs(cash.balance)]],
     },
     {
       title: 'Monthly accounts',

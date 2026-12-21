@@ -5,7 +5,7 @@ import { getSetting, setSetting } from './db.js'
 import { writeXlsx } from './xlsx.js'
 
 export const APP = 'wood-dealer-manager'
-export const TABLES = ['users', 'settings', 'bank_accounts', 'parties', 'trades', 'trade_payments', 'expenses', 'capital', 'trade_photos']
+export const TABLES = ['users', 'settings', 'bank_accounts', 'parties', 'trades', 'trade_payments', 'expenses', 'capital', 'personal', 'trade_photos']
 export const SCHEDULES = { off: 0, daily: 1, weekly: 7, '2weeks': 14, '4weeks': 28 }
 const PREFIX = 'wood-dealer-auto-backup-'
 const DAY = 24 * 60 * 60 * 1000
@@ -27,6 +27,7 @@ export const SHEETS = {
   trade_payments: 'Bill payments',
   expenses: 'Outgoing payments',
   capital: 'Capital',
+  personal: 'Personal transactions',
   trade_photos: 'Slip photos',
 }
 const CELL_MAX = 32000 // Excel holds at most 32,767 characters in a cell; longer text (photos) is split over columns

@@ -1,4 +1,4 @@
-import type { PayMode, Party, PartyType } from './db'
+import type { CapitalEntry, PayMode, Party, PartyType, PersonalEntry, PersonalType } from './db'
 import { inRange, monthKey, round2, toTons } from './format'
 import { useStore, type AllData } from './store'
 
@@ -150,7 +150,7 @@ export function stockTons(d: AllData, upTo?: string) {
   return round2(sum(d.purchases.filter(ok), (x) => toTons(x.quantity, x.unit)) - sum(d.sales.filter(ok), (x) => toTons(x.quantity, x.unit)))
 }
 
-export type CashKind = 'capital' | 'withdraw' | 'receipt' | 'supplier' | 'lorry' | 'labour' | 'other'
+export type CashKind = 'receipt' | 'supplier' | 'lorry' | 'labour' | 'other'
 
 export interface CashRow {
   id: string
@@ -168,8 +168,6 @@ export interface CashRow {
 }
 
 export const CASH_KIND_LABELS: Record<CashKind, string> = {
-  capital: 'Capital added',
-  withdraw: 'Capital withdrawn',
   receipt: 'Customer receipt',
   supplier: 'Supplier payment',
   lorry: 'Lorry charges',
@@ -178,16 +176,13 @@ export const CASH_KIND_LABELS: Record<CashKind, string> = {
 }
 
 /**
- * Every movement of money, oldest first, with a running balance:
- * capital added − capital withdrawn − supplier payments + customer receipts − lorry − labour − other expenses.
+ * The business cash book: every business movement of money, oldest first, with a running balance:
+ * customer receipts − supplier payments − lorry − labour − other expenses.
+ * Capital and the owner's personal transactions are kept apart, in personalBook().
  * Payments come from each bill's payment history, so a later "Pay" or "Receive" counts on its own date.
  */
 export function cashBook(d: AllData): CashRow[] {
   const rows: Omit<CashRow, 'balance'>[] = []
-  for (const c of d.capital) {
-    const out = c.type === 'withdraw'
-    rows.push({ id: `c${c.id}`, date: c.date, at: c.createdAt, kind: out ? 'withdraw' : 'capital', title: c.type === 'opening' ? 'Opening capital' : out ? 'Capital withdrawn' : 'Capital added', detail: c.notes || '', mode: c.mode, bankAccountId: c.bankAccountId, amount: out ? -c.amount : c.amount })
-  }
   const trades = (list: AllData['sales'], sign: 1 | -1) => {
     for (const t of list)
       t.payments.forEach((p, i) =>
@@ -203,8 +198,6 @@ export function cashBook(d: AllData): CashRow[] {
 }
 
 export interface CashSummary {
-  capitalAdded: number
-  capitalWithdrawn: number
   receipts: number
   supplierPayments: number
   lorry: number
@@ -219,8 +212,6 @@ export function cashSummary(rows: CashRow[]): CashSummary {
   const byMode = { cash: 0, bank: 0, upi: 0 }
   for (const r of rows) byMode[r.mode] = round2(byMode[r.mode] + r.amount)
   return {
-    capitalAdded: of('capital'),
-    capitalWithdrawn: of('withdraw'),
     receipts: of('receipt'),
     supplierPayments: of('supplier'),
     lorry: of('lorry'),
@@ -229,4 +220,70 @@ export function cashSummary(rows: CashRow[]): CashSummary {
     balance: sum(rows, (r) => r.amount),
     byMode,
   }
+}
+
+/* ---------- Cash & Capital: the owner's personal account ---------- */
+
+export type PersonalKind = 'opening' | 'add' | 'withdraw' | PersonalType
+
+export const PERSONAL_KIND_LABELS: Record<PersonalKind, string> = {
+  opening: 'Opening capital',
+  add: 'Capital added',
+  withdraw: 'Capital withdrawn',
+  deposit: 'Deposit',
+  credit: 'Credit given',
+  received: 'Received back',
+}
+
+/** +1 adds to the capital balance, −1 takes from it. */
+export const PERSONAL_SIGN: Record<PersonalKind, 1 | -1> = { opening: 1, add: 1, received: 1, withdraw: -1, deposit: -1, credit: -1 }
+
+export interface PersonalRow {
+  id: string
+  date: string
+  at: number
+  kind: PersonalKind
+  person: string
+  notes: string
+  mode: PayMode
+  bankAccountId?: number
+  /** Added (+) or taken (−). */
+  amount: number
+  /** Capital balance after this row. */
+  balance: number
+  capital?: CapitalEntry
+  personal?: PersonalEntry
+}
+
+/**
+ * The capital account, oldest first, with a running balance:
+ * opening capital + capital added + money received back − deposits − credits given − capital withdrawn.
+ */
+export function personalBook(d: AllData): PersonalRow[] {
+  const rows: Omit<PersonalRow, 'balance'>[] = []
+  for (const c of d.capital)
+    rows.push({ id: `c${c.id}`, date: c.date, at: c.createdAt, kind: c.type, person: '', notes: c.notes || '', mode: c.mode, bankAccountId: c.bankAccountId, amount: PERSONAL_SIGN[c.type] * c.amount, capital: c })
+  for (const p of d.personal || [])
+    rows.push({ id: `p${p.id}`, date: p.date, at: p.createdAt, kind: p.type, person: p.person || '', notes: p.notes || '', mode: p.mode, bankAccountId: p.bankAccountId, amount: PERSONAL_SIGN[p.type] * p.amount, personal: p })
+  rows.sort((a, b) => a.date.localeCompare(b.date) || a.at - b.at || a.id.localeCompare(b.id))
+  let bal = 0
+  return rows.map((r) => ({ ...r, amount: round2(r.amount), balance: (bal = round2(bal + r.amount)) }))
+}
+
+export interface PersonalSummary {
+  capital: number
+  withdrawn: number
+  deposits: number
+  credits: number
+  received: number
+  /** Credit given − received back: what people still owe the owner. */
+  creditOutstanding: number
+  balance: number
+}
+
+export function personalSummary(rows: PersonalRow[]): PersonalSummary {
+  const of = (...k: PersonalKind[]) => round2(Math.abs(sum(rows.filter((r) => k.includes(r.kind)), (r) => r.amount)))
+  const credits = of('credit')
+  const received = of('received')
+  return { capital: of('opening', 'add'), withdrawn: of('withdraw'), deposits: of('deposit'), credits, received, creditOutstanding: round2(credits - received), balance: sum(rows, (r) => r.amount) }
 }

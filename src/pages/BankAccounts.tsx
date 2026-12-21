@@ -19,7 +19,11 @@ export function BankAccountsSection({ accounts, rows }: { accounts: BankAccount[
   // "Add your bank account" links from the entry forms open the form straight away.
   const [editing, setEditing] = useState<BankAccount | null | undefined>(() => (params.get('bank') === 'new' ? null : undefined))
   useEffect(() => {
-    if (params.get('bank')) setParams({}, { replace: true })
+    if (params.get('bank')) {
+      const next = new URLSearchParams(params)
+      next.delete('bank')
+      setParams(next, { replace: true })
+    }
   }, [params, setParams])
 
   const balanceOf = (id?: number) => round2(rows.filter((r) => r.bankAccountId === id).reduce((a, r) => a + r.amount, 0))

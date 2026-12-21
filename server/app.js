@@ -1,6 +1,6 @@
 import os from 'node:os'
 import express from 'express'
-import { getSetting, nextBillNo, setSetting, toBankAccount, toCapital, toExpense, toParty, toTrade, toUser, tx } from './db.js'
+import { getSetting, nextBillNo, setSetting, toBankAccount, toCapital, toExpense, toParty, toPersonal, toTrade, toUser, tx } from './db.js'
 import { authenticate, createSession, hashPassword, ownerOnly, verifyPassword } from './auth.js'
 import { loadSampleData } from './sample.js'
 import { APP, backupFromSheets, buildBackup, buildBackupXlsx, checkFolder, runBackup, SCHEDULES, status as autoStatus, TABLES } from './autobackup.js'
@@ -9,6 +9,7 @@ const KINDS = ['purchases', 'sales']
 const MODES = ['cash', 'bank', 'upi']
 const CATEGORIES = ['lorry', 'labour', 'other']
 const CAPITAL_TYPES = ['opening', 'add', 'withdraw']
+const PERSONAL_TYPES = ['deposit', 'credit', 'received']
 const MAX_PHOTO = 3 * 1024 * 1024 // characters of the data URL
 const round2 = (n) => Math.round((n + Number.EPSILON) * 100) / 100
 const round3 = (n) => Math.round((n + Number.EPSILON) * 1000) / 1000
@@ -104,6 +105,7 @@ export function createApp(db, { dbFile = '' } = {}) {
       // Capital is the owner's private money: staff do not get it, so they cannot see the cash balance.
       bankAccounts: q('SELECT * FROM bank_accounts ORDER BY active DESC, id').all().map(toBankAccount),
       capital: isOwner ? q('SELECT * FROM capital ORDER BY date DESC, created_at DESC, id DESC').all().map(toCapital) : [],
+      personal: isOwner ? q('SELECT * FROM personal ORDER BY date DESC, created_at DESC, id DESC').all().map(toPersonal) : [],
     }
   }
 
@@ -336,6 +338,31 @@ export function createApp(db, { dbFile = '' } = {}) {
     res.json({ ok: true })
   })
 
+  /* ---------- personal transactions (owner) ---------- */
+  const personalInput = (b) => {
+    if (!isDate(b.date)) bad('Date is required')
+    if (!PERSONAL_TYPES.includes(b.type)) bad('Choose deposit, credit given or money received')
+    const amount = round2(num(b.amount))
+    if (!(amount > 0)) bad('Amount must be more than 0')
+    return { date: b.date, type: b.type, person: str(b.person, 120), amount, mode: MODES.includes(b.mode) ? b.mode : 'cash', bank_account_id: bankFor(b), notes: str(b.notes, 1000) }
+  }
+  app.post('/api/personal', ownerOnly, (req, res) => {
+    const p = personalInput(req.body || {})
+    const r = q('INSERT INTO personal (date, type, person, amount, mode, bank_account_id, notes, created_at, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(p.date, p.type, p.person, p.amount, p.mode, p.bank_account_id, p.notes, Date.now(), req.user.username)
+    res.json(toPersonal(q('SELECT * FROM personal WHERE id = ?').get(r.lastInsertRowid)))
+  })
+  app.put('/api/personal/:id', ownerOnly, (req, res) => {
+    const id = Number(req.params.id)
+    if (!q('SELECT id FROM personal WHERE id = ?').get(id)) throw new HttpError(404, 'Not found')
+    const p = personalInput(req.body || {})
+    q('UPDATE personal SET date = ?, type = ?, person = ?, amount = ?, mode = ?, bank_account_id = ?, notes = ? WHERE id = ?').run(p.date, p.type, p.person, p.amount, p.mode, p.bank_account_id, p.notes, id)
+    res.json(toPersonal(q('SELECT * FROM personal WHERE id = ?').get(id)))
+  })
+  app.delete('/api/personal/:id', ownerOnly, (req, res) => {
+    q('DELETE FROM personal WHERE id = ?').run(Number(req.params.id))
+    res.json({ ok: true })
+  })
+
   /* ---------- capital (owner) ---------- */
   const capitalInput = (b, id = 0) => {
     if (!isDate(b.date)) bad('Date is required')
@@ -396,7 +423,7 @@ export function createApp(db, { dbFile = '' } = {}) {
   })
   app.delete('/api/bank-accounts/:id', ownerOnly, (req, res) => {
     const id = Number(req.params.id)
-    const used = ['trades', 'trade_payments', 'expenses', 'capital'].reduce((n, t) => n + q(`SELECT COUNT(*) n FROM ${t} WHERE bank_account_id = ?`).get(id).n, 0)
+    const used = ['trades', 'trade_payments', 'expenses', 'capital', 'personal'].reduce((n, t) => n + q(`SELECT COUNT(*) n FROM ${t} WHERE bank_account_id = ?`).get(id).n, 0)
     if (used) bad(`This account is used in ${used} entries. Untick "In use" instead of deleting it.`)
     q('DELETE FROM bank_accounts WHERE id = ?').run(id)
     res.json({ ok: true })
@@ -469,6 +496,7 @@ export function createApp(db, { dbFile = '' } = {}) {
         purchases: n("SELECT COUNT(*) n FROM trades WHERE kind = 'purchases'"),
         expenses: n('SELECT COUNT(*) n FROM expenses'),
         capital: n('SELECT COUNT(*) n FROM capital'),
+        personal: n('SELECT COUNT(*) n FROM personal'),
         parties: n('SELECT COUNT(*) n FROM parties'),
       },
     })
@@ -539,6 +567,7 @@ export function createApp(db, { dbFile = '' } = {}) {
       q('DELETE FROM trade_photos').run()
       q('DELETE FROM trades').run()
       q('DELETE FROM capital').run()
+      q('DELETE FROM personal').run()
       q('DELETE FROM bank_accounts').run()
       q('DELETE FROM expenses').run()
       q('DELETE FROM parties').run()

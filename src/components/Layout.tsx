@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { NavLink, Outlet, useLocation } from 'react-router-dom'
 import {
-  BarChart3, Building2, ChevronRight, Landmark, HandCoins, LayoutDashboard, LogOut, Menu, Settings, ShoppingCart, Truck, Users, Wallet, X, TrendingUp, WifiOff,
+  BarChart3, Briefcase, Building2, ChevronRight, Landmark, HandCoins, LayoutDashboard, LogOut, Menu, Settings, ShoppingCart, Truck, Users, Wallet, X, TrendingUp, WifiOff,
 } from 'lucide-react'
 import { useAuth } from '../lib/auth'
 import { useBusiness } from '../lib/store'
@@ -17,18 +17,19 @@ interface NavItem {
 
 const NAV: NavItem[] = [
   { to: '/', label: 'Dashboard', icon: <LayoutDashboard size={18} />, group: 'Overview' },
-  { to: '/purchases', label: 'Purchases', icon: <Truck size={18} />, group: 'Transactions' },
-  { to: '/sales', label: 'Sales', icon: <ShoppingCart size={18} />, group: 'Transactions' },
-  { to: '/income', label: 'Income', icon: <TrendingUp size={18} />, group: 'Transactions' },
-  { to: '/payments', label: 'Outgoing Payments', icon: <HandCoins size={18} />, group: 'Transactions' },
+  { to: '/business', label: 'Business dashboard', icon: <Briefcase size={18} />, group: 'Business' },
+  { to: '/sales', label: 'Sales', icon: <ShoppingCart size={18} />, group: 'Business' },
+  { to: '/purchases', label: 'Purchases', icon: <Truck size={18} />, group: 'Business' },
+  { to: '/income', label: 'Income', icon: <TrendingUp size={18} />, group: 'Business' },
+  { to: '/payments', label: 'Outgoing Payments', icon: <HandCoins size={18} />, group: 'Business' },
   { to: '/suppliers', label: 'Suppliers', icon: <Building2 size={18} />, group: 'Masters' },
   { to: '/customers', label: 'Customers', icon: <Users size={18} />, group: 'Masters' },
-  { to: '/cash', label: 'Cash & Capital', icon: <Landmark size={18} />, group: 'Accounts', ownerOnly: true },
+  { to: '/cash', label: 'Cash & Capital', icon: <Landmark size={18} />, group: 'Personal', ownerOnly: true },
   { to: '/reports', label: 'Reports', icon: <BarChart3 size={18} />, group: 'Accounts' },
   { to: '/settings', label: 'Settings', icon: <Settings size={18} />, group: 'Accounts' },
 ]
 
-const BOTTOM = ['/', '/sales', '/purchases', '/payments']
+const BOTTOM = ['/', '/business', '/sales', '/payments']
 
 function Brand({ name }: { name: string }) {
   return (
@@ -162,7 +163,7 @@ export function Layout() {
             return (
               <NavLink key={to} to={to} end={to === '/'} className={({ isActive }) => `flex flex-col items-center gap-0.5 py-2 text-[10px] font-semibold ${isActive ? 'text-brand-800' : 'text-slate-500'}`}>
                 {n.icon}
-                <span>{n.label === 'Outgoing Payments' ? 'Payments' : n.label}</span>
+                <span>{n.label === 'Outgoing Payments' ? 'Payments' : n.label === 'Business dashboard' ? 'Business' : n.label}</span>
               </NavLink>
             )
           })}

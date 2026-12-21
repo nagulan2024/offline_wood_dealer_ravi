@@ -111,7 +111,7 @@ export function PaySelect({ value, onChange, label = 'Cash / bank', className = 
         <p className="mt-1 text-xs text-slate-500">
           {isOwner ? (
             <>
-              <Link to="/cash?bank=new" className="font-semibold text-brand-700 hover:underline">
+              <Link to="/business?tab=cashbook&bank=new" className="font-semibold text-brand-700 hover:underline">
                 Add your bank account
               </Link>{' '}
               to name it here.

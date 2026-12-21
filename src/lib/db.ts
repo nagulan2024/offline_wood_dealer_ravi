@@ -6,6 +6,7 @@ export type PayMode = 'cash' | 'bank' | 'upi'
 export type PartyType = 'supplier' | 'customer'
 export type ExpenseCategory = 'lorry' | 'labour' | 'other'
 export type CapitalType = 'opening' | 'add' | 'withdraw'
+export type PersonalType = 'deposit' | 'credit' | 'received'
 
 export interface User {
   id?: number
@@ -84,6 +85,21 @@ export interface CapitalEntry {
   id?: number
   date: string
   type: CapitalType
+  amount: number
+  mode: PayMode
+  bankAccountId?: number
+  notes?: string
+  createdAt: number
+  createdBy: string
+}
+
+/** The owner's personal transaction, kept apart from the business: deposits, credits given, money received back. */
+export interface PersonalEntry {
+  id?: number
+  date: string
+  type: PersonalType
+  /** Who or where: a bank FD, a relative, a friend. */
+  person?: string
   amount: number
   mode: PayMode
   bankAccountId?: number
