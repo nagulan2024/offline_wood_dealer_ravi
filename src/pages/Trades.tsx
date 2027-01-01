@@ -5,7 +5,7 @@ import { ChargesEditor, chargesError, chargesNet, toCharges, toLines, type Charg
 import { api, ApiError } from '../lib/api'
 import { mutate, refresh } from '../lib/store'
 import { matches, sum, sumTons, useAllData } from '../lib/data'
-import { fmtDate, kg, money, qty, isOverdue, paymentDates, rangeLabel, round2, today } from '../lib/format'
+import { fmtDate, kg, money, qty, isOverdue, paymentDates, rangeLabel, round2, round3, today } from '../lib/format'
 import { compressImage } from '../lib/image'
 import { PayBadge, PaySelect } from '../components/Bank'
 import { CASH, payLabel, type PayChoice } from '../lib/banks'
@@ -169,7 +169,7 @@ export function TradesPage({ kind }: { kind: Kind }) {
                   { header: 'Total', value: (r) => r.total, type: 'money' },
                   { header: T.paidShort, value: (r) => r.paid, type: 'money' },
                   { header: 'Balance', value: (r) => r.balance, type: 'money' },
-                  { header: 'Paid by', value: (r) => payLabel(r.mode, r.bankAccountId, data?.bankAccounts) },
+                  { header: 'Paid by', value: (r) => (r.payments.length ? payLabel(r.payments[r.payments.length - 1].mode, r.payments[r.payments.length - 1].bankAccountId, data?.bankAccounts) : '') },
                 ],
                 totals: { Date: 'Total', Total: tot.total, [T.paidShort]: tot.paid, Balance: tot.balance },
                 summary: [
@@ -294,8 +294,8 @@ export function TradeForm({ kind, trade, onClose }: { kind: Kind; trade: Trade |
   const tare = Number(f.tareWeight) || 0
   const net = gross - tare
   const weightError = !weighed ? '' : f.grossWeight === '' ? 'Enter the gross weight' : f.tareWeight === '' ? 'Enter the tare weight' : gross < tare ? 'Gross weight is less than tare weight. Check the slip.' : net === 0 ? 'Net weight is 0' : ''
-  const netQty = weighed && !weightError ? round2(f.unit === 'ton' ? net / 1000 : net) : 0
-  const quantity = weighed ? (weightError ? 0 : f.unit === 'ton' ? Math.round(net) / 1000 : net) : Number(f.quantity) || 0
+  const netQty = weighed && !weightError ? round3(f.unit === 'ton' ? net / 1000 : net) : 0
+  const quantity = weighed ? (weightError ? 0 : round3(f.unit === 'ton' ? net / 1000 : net)) : Number(f.quantity) || 0
   const hasPhoto = photo === undefined ? !!trade?.hasPhoto : !!photo
   const pickPhoto = async (file?: File) => {
     if (!file) return
@@ -443,7 +443,7 @@ export function TradeForm({ kind, trade, onClose }: { kind: Kind; trade: Trade |
             <Field label="Net weight (auto)" className="col-span-2 sm:col-span-2">
               <div className={`input flex items-center justify-between gap-2 font-bold tabular-nums ${weightError && f.grossWeight !== '' && f.tareWeight !== '' ? 'bg-red-50 text-red-700 border-red-200' : 'bg-white text-slate-900'}`}>
                 <span>{weighed && f.grossWeight !== '' && f.tareWeight !== '' ? kg(net) : '—'}</span>
-                {netQty > 0 && f.unit === 'ton' && <span className="text-xs font-semibold text-slate-500">= {qty(Math.round(net) / 1000, 'ton')}</span>}
+                {netQty > 0 && f.unit === 'ton' && <span className="text-xs font-semibold text-slate-500">= {qty(netQty, 'ton')}</span>}
               </div>
             </Field>
             {viewPhoto && hasPhoto && (

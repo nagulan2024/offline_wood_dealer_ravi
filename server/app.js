@@ -14,6 +14,11 @@ const PERSONAL_TYPES = ['deposit', 'credit', 'received']
 const MAX_PHOTO = 3 * 1024 * 1024 // characters of the data URL
 const str = (v, max = 500) => String(v ?? '').trim().slice(0, max)
 const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : NaN)
+// Rs 1,000 crore. More than this is a typing mistake, and would spoil every total in the app.
+const MAX_AMOUNT = 1e10
+const checkMax = (amount) => {
+  if (Math.abs(amount) > MAX_AMOUNT) bad('This amount is too large. Check the numbers.')
+}
 // A real calendar date: 2026-99-99 and 2026-02-30 are refused.
 const isDate = (v) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && new Date(`${v}T00:00:00Z`).toJSON()?.slice(0, 10) === v
 const USERNAME = /^[a-z0-9._-]{3,40}$/
@@ -164,6 +169,7 @@ export function createApp(db, { dbFile = '' } = {}) {
     if (!name) bad('Name is required')
     const opening = num(b.openingBalance || 0)
     if (Number.isNaN(opening)) bad('Opening balance must be a number')
+    checkMax(opening)
     return { name, phone: str(b.phone, 40), address: str(b.address, 300), opening_balance: round2(opening), notes: str(b.notes, 1000) }
   }
   const dupParty = (type, name, id = 0) => q('SELECT id FROM parties WHERE type = ? AND name = ? COLLATE NOCASE AND id != ?').get(type, name, id)
@@ -224,6 +230,7 @@ export function createApp(db, { dbFile = '' } = {}) {
     const charges = chargesInput(b.charges)
     const total = round2(quantity * rate + charges.reduce((a, c) => a + c.sign * c.amount, 0))
     if (!(total > 0)) bad('The bill total must be more than 0. Check the deductions.')
+    checkMax(total)
     if (Number.isNaN(paid) || paid < 0) bad('Amount paid cannot be negative')
     if (paid > total + 0.004) bad('Amount paid cannot be more than the total')
     return {
@@ -402,6 +409,7 @@ export function createApp(db, { dbFile = '' } = {}) {
     if (!paidTo) bad('Enter who was paid')
     const amount = round2(num(b.amount))
     if (!(amount > 0)) bad('Amount must be more than 0')
+    checkMax(amount)
     return { date: b.date, category: b.category, paid_to: paidTo, amount, mode: MODES.includes(b.mode) ? b.mode : 'cash', bank_account_id: bankFor(b), vehicle_no: str(b.vehicleNo, 30).toUpperCase(), notes: str(b.notes, 1000) }
   }
   app.post('/api/expenses', (req, res) => {
@@ -427,6 +435,7 @@ export function createApp(db, { dbFile = '' } = {}) {
     if (!PERSONAL_TYPES.includes(b.type)) bad('Choose deposit, credit or money received')
     const amount = round2(num(b.amount))
     if (!(amount > 0)) bad('Amount must be more than 0')
+    checkMax(amount)
     const person = str(b.person, 120)
     if (!person) bad('Enter the person name')
     return { date: b.date, type: b.type, person, place: str(b.place, 120), amount, mode: MODES.includes(b.mode) ? b.mode : 'cash', bank_account_id: bankFor(b), notes: str(b.notes, 1000) }
@@ -454,6 +463,7 @@ export function createApp(db, { dbFile = '' } = {}) {
     if (!CAPITAL_TYPES.includes(b.type)) bad('Choose opening capital, add capital or withdraw capital')
     const amount = round2(num(b.amount))
     if (!(amount > 0)) bad('Amount must be more than 0')
+    checkMax(amount)
     const mode = MODES.includes(b.mode) ? b.mode : 'cash'
     const bank = mode === 'cash' ? null : bankFor(b)
     // One opening capital for cash and one for each bank account, so each shows its own starting amount.
@@ -544,6 +554,8 @@ export function createApp(db, { dbFile = '' } = {}) {
     const u = q('SELECT * FROM users WHERE id = ?').get(Number(req.params.id))
     if (!u) throw new HttpError(404, 'Not found')
     const b = req.body || {}
+    // Checked first, so a wrong PIN changes nothing.
+    if (b.password !== undefined && !PIN.test(String(b.password))) bad(PIN_MSG)
     if (typeof b.active === 'boolean' && b.active !== !!u.active) {
       if (u.id === req.user.id) bad('You cannot disable your own account')
       if (!b.active && u.role === 'owner' && activeOwners() <= 1) bad('At least one active owner is required')
@@ -551,7 +563,6 @@ export function createApp(db, { dbFile = '' } = {}) {
       if (!b.active) q('DELETE FROM sessions WHERE user_id = ?').run(u.id)
     }
     if (b.password !== undefined) {
-      if (!PIN.test(String(b.password))) bad(PIN_MSG)
       const { salt, hash } = hashPassword(String(b.password))
       q('UPDATE users SET salt = ?, hash = ? WHERE id = ?').run(salt, hash, u.id)
       // Sign that user out everywhere (but not the owner doing this, if it is their own).

@@ -68,7 +68,7 @@ function openWindow() {
 
 async function main() {
   process.title = 'Wood Dealer Manager'
-  console.log('\n  Wood Dealer Manager 3.2.1\n')
+  console.log('\n  Wood Dealer Manager 3.2.2\n')
   if (!(await portFree())) return stop('Wood Dealer Manager (old or new) is already open. Close its black window, then open this again.')
   if (!fs.existsSync(DB)) await firstStart()
   const db = openDb(DB)
