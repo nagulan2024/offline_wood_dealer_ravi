@@ -7,9 +7,9 @@ import readline from 'node:readline/promises'
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import sea from 'node:sea'
-import { openDb } from '../server/db.js'
 import { createApp } from '../server/app.js'
 import { startScheduler } from '../server/autobackup.js'
+import { newestGoodCopy, openSafely, protect } from '../server/safety.js'
 
 const PORT = 3000, URL_ = `http://localhost:${PORT}`
 const HOME = os.homedir()
@@ -68,10 +68,10 @@ function openWindow() {
 
 async function main() {
   process.title = 'Wood Dealer Manager'
-  console.log('\n  Wood Dealer Manager 3.2.2\n')
+  console.log('\n  Wood Dealer Manager 3.2.3\n')
   if (!(await portFree())) return stop('Wood Dealer Manager (old or new) is already open. Close its black window, then open this again.')
-  if (!fs.existsSync(DB)) await firstStart()
-  const db = openDb(DB)
+  if (!fs.existsSync(DB) && !newestGoodCopy(DB)) await firstStart()
+  const db = await openSafely(DB, (question) => rl.question(question))
   const app = createApp(db, { dbFile: DB })
   const names = new Set(JSON.parse(sea.getAsset('files.json', 'utf8')))
   app.get(/^\/(?!api\/).*/, (req, res) => {
@@ -80,15 +80,16 @@ async function main() {
     res.setHeader('Cache-Control', name === 'index.html' ? 'no-cache' : 'max-age=3600')
     res.type(TYPES[path.extname(name)] || 'bin').send(Buffer.from(sea.getAsset(name)))
   })
-  const server = app.listen(PORT, '0.0.0.0', () => {
+  app.listen(PORT, '0.0.0.0', (err) => {
+    if (err) return stop(err.message)
     console.log(`\n  The app is running:  ${URL_}`)
     Object.values(os.networkInterfaces()).flat().filter((i) => i && i.family === 'IPv4' && !i.internal).forEach((i) => console.log(`  On phones (same Wi-Fi): http://${i.address}:${PORT}`))
     console.log(`  Your accounts are in: ${DATA}`)
     console.log('\n  Keep this window open while using the app. Close it to stop.\n')
     startScheduler(db, DB)
     openWindow()
+    protect(DB)
   })
-  server.on('error', (e) => stop(e.message))
   const close = () => { db.close(); process.exit(0) }
   for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(s, close)
   rl.on('SIGINT', close)

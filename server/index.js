@@ -3,11 +3,12 @@ import express from 'express'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import readline from 'node:readline/promises'
 import { exec } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { openDb } from './db.js'
 import { createApp } from './app.js'
 import { startScheduler } from './autobackup.js'
+import { openSafely, protect } from './safety.js'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const PORT = Number(process.env.PORT) || 3000
@@ -20,7 +21,16 @@ if (major < 22 || (major === 22 && minor < 13)) {
   process.exit(1)
 }
 
-const db = openDb(DB_FILE)
+const ask = async (question) => {
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout })
+  const answer = await rl.question(question)
+  rl.close()
+  return answer
+}
+const db = await openSafely(DB_FILE, process.stdin.isTTY ? ask : undefined).catch((e) => {
+  console.error(`\n  STOP: ${e.message}\n`)
+  process.exit(1)
+})
 const app = createApp(db, { dbFile: DB_FILE })
 
 if (fs.existsSync(path.join(DIST, 'index.html'))) {
@@ -30,7 +40,11 @@ if (fs.existsSync(path.join(DIST, 'index.html'))) {
   app.get('/', (_req, res) => res.send('The app is not built yet. Run "npm run build" first.'))
 }
 
-app.listen(PORT, '0.0.0.0', () => {
+app.listen(PORT, '0.0.0.0', (err) => {
+  if (err) {
+    console.error(err.code === 'EADDRINUSE' ? '\n  STOP: Wood Dealer Manager is already open. Use that window, or close it and start again.\n' : `\n  STOP: ${err.message}\n`)
+    process.exit(1)
+  }
   const lan = Object.values(os.networkInterfaces())
     .flat()
     .filter((i) => i && i.family === 'IPv4' && !i.internal)
@@ -48,6 +62,7 @@ app.listen(PORT, '0.0.0.0', () => {
     const cmd = process.platform === 'win32' ? `start "" "${url}"` : process.platform === 'darwin' ? `open "${url}"` : `xdg-open "${url}"`
     exec(cmd, () => {})
   }
+  protect(DB_FILE)
 })
 
 const close = () => {

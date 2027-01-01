@@ -118,6 +118,26 @@ try {
   await w.stop()
   step('the next start opens the same accounts')
 
+  // A damaged accounts file: the app offers the safety copy it saved by itself.
+  const data = path.join(home, 'WoodDealer', 'data')
+  w = run(exe)
+  await w.see('Keep this window open')
+  const copies = () => (fs.existsSync(path.join(data, 'safety')) ? fs.readdirSync(path.join(data, 'safety')).filter((f) => /^accounts-.*\.db$/.test(f)) : [])
+  for (let i = 0; i < 40 && !copies().length; i++) await sleep(500)
+  assert.equal(copies().length, 1)
+  await w.stop()
+  step('a safety copy is saved by itself')
+  for (const end of ['-wal', '-shm']) fs.rmSync(path.join(data, `wood-dealer.db${end}`), { force: true })
+  fs.writeFileSync(path.join(data, 'wood-dealer.db'), Buffer.alloc(20000, 7))
+  w = run(exe)
+  await w.see('Type YES')
+  w.type('YES')
+  await w.see('Keep this window open')
+  assert.deepEqual(await api(app, '/data', undefined, await signIn()), before)
+  assert.ok(fs.readdirSync(data).some((f) => f.startsWith('damaged-')))
+  await w.stop()
+  step('a damaged accounts file is recovered from the safety copy')
+
   // start.bat, from a folder with a space in its name, as a first start.
   const copy = path.join(home, 'Wood Code')
   execFileSync('git', ['-C', root, 'worktree', 'add', '--detach', copy], { stdio: 'ignore' })

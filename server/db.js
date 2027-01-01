@@ -6,7 +6,18 @@ import path from 'node:path'
 export function openDb(file) {
   if (file !== ':memory:') fs.mkdirSync(path.dirname(file), { recursive: true })
   const db = new DatabaseSync(file)
+  try {
+    prepare(db)
+  } catch (e) {
+    db.close() // or Windows keeps the file locked
+    throw e
+  }
+  return db
+}
+
+function prepare(db) {
   db.exec(`
+    PRAGMA busy_timeout = 5000;
     PRAGMA journal_mode = WAL;
     PRAGMA foreign_keys = ON;
 
@@ -177,14 +188,22 @@ export function tx(db, fn) {
     db.exec('COMMIT')
     return r
   } catch (e) {
-    db.exec('ROLLBACK')
+    try {
+      db.exec('ROLLBACK')
+    } catch {
+      // SQLite already undid it, for example when the disk is full.
+    }
     throw e
   }
 }
 
 export function getSetting(db, key, fallback) {
   const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key)
-  return row ? JSON.parse(row.value) : fallback
+  try {
+    return row ? (JSON.parse(row.value) ?? fallback) : fallback
+  } catch {
+    return fallback // a damaged setting must not stop the app
+  }
 }
 
 export function setSetting(db, key, value) {

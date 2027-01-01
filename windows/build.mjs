@@ -53,8 +53,8 @@ const group = R.Resource.IconGroupEntry.fromEntries(res.entries)[0]
 R.Resource.IconGroupEntry.replaceIconsForResource(res.entries, group?.id ?? 1, group?.lang ?? 1033, R.Data.IconFile.from(Buffer.concat([head, png])).icons.map((i) => i.data))
 const info = R.Resource.VersionInfo.fromEntries(res.entries)[0]
 for (const l of info.getAllLanguagesForStringValues()) info.setStringValues(l, { FileDescription: 'Wood Dealer Manager', ProductName: 'Wood Dealer Manager', OriginalFilename: 'WoodDealer.exe', InternalName: 'WoodDealer' })
-info.setFileVersion(3, 2, 2, 0)
-info.setProductVersion(3, 2, 2, 0)
+info.setFileVersion(3, 2, 3, 0)
+info.setProductVersion(3, 2, 3, 0)
 info.outputToResourceEntries(res.entries)
 const blob = fs.readFileSync(path.join(out, 'app.blob'))
 res.replaceResourceEntry({ type: 10, id: 'NODE_SEA_BLOB', lang: 0, codepage: 0, bin: blob.buffer.slice(blob.byteOffset, blob.byteOffset + blob.length) })

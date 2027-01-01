@@ -3,6 +3,7 @@ import express from 'express'
 import { getSetting, nextBillNo, setSetting, toBankAccount, toCapital, toExpense, toParty, toPersonal, toTrade, toUser, tx } from './db.js'
 import { authenticate, createSession, hashPassword, ownerOnly, verifyPassword } from './auth.js'
 import { round2, round3 } from './round.js'
+import { copyBeforeChange } from './safety.js'
 import { loadSampleData } from './sample.js'
 import { APP, backupFromSheets, buildBackup, buildBackupXlsx, checkFolder, defaultFolder, runBackup, SCHEDULES, status as autoStatus, TABLES } from './autobackup.js'
 
@@ -644,10 +645,22 @@ export function createApp(db, { dbFile = '' } = {}) {
     res.json(autoStatus(db, dbFile))
   })
 
+  /** Kept in the "safety" folder next to the database, so a mistake can be undone. */
+  const safetyCopy = () => {
+    try {
+      copyBeforeChange(db, dbFile)
+    } catch (e) {
+      console.error(e)
+      bad('Could not save a safety copy first, so nothing was changed. Check that the disk is not full.')
+    }
+  }
   app.post('/api/restore', ownerOnly, express.json({ limit: RESTORE_LIMIT }), (req, res) => {
     // An Excel backup arrives as its sheets (read in the browser); a JSON backup as it is.
     const data = req.body?.format === 'sheets' ? backupFromSheets(req.body.sheets) : req.body || {}
     if (data.app !== APP || data.format !== 'sqlite' || !Array.isArray(data.users) || !data.users.length) bad('This file is not a Wood Dealer backup')
+    if (!TABLES.every((t) => !data[t] || (Array.isArray(data[t]) && data[t].every((r) => r && typeof r === 'object')))) bad('This backup file is damaged. Nothing was changed.')
+    if (!data.users.some((u) => u.role === 'owner' && Number(u.active) === 1)) bad('This backup has no active owner, so nobody could sign in. Nothing was changed.')
+    safetyCopy()
     // This computer's automatic backup setup stays as it is; it is not taken from the file.
     const keepLocal = ['autoBackup', 'autoBackupLast'].map((k) => [k, getSetting(db, k, null)])
     tx(db, () => {
@@ -656,8 +669,13 @@ export function createApp(db, { dbFile = '' } = {}) {
       for (const t of TABLES) {
         for (const row of data[t] || []) {
           const cols = Object.keys(row)
-          if (!cols.every((c) => /^[a-z_]+$/.test(c))) bad('This backup file is damaged')
-          q(`INSERT INTO ${t} (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`).run(...cols.map((c) => row[c]))
+          if (!cols.every((c) => /^[a-z_]+$/.test(c))) bad('This backup file is damaged. Nothing was changed.')
+          try {
+            q(`INSERT INTO ${t} (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`).run(...cols.map((c) => row[c]))
+          } catch (e) {
+            console.error(e)
+            bad('This backup file is damaged. Nothing was changed.')
+          }
         }
       }
       q("DELETE FROM settings WHERE key IN ('autoBackup', 'autoBackupLast')").run()
@@ -667,6 +685,7 @@ export function createApp(db, { dbFile = '' } = {}) {
   })
 
   app.post('/api/wipe', ownerOnly, (_req, res) => {
+    safetyCopy()
     tx(db, () => {
       q('DELETE FROM trade_payments').run()
       q('DELETE FROM trade_photos').run()
@@ -691,6 +710,10 @@ export function createApp(db, { dbFile = '' } = {}) {
 
   // Errors become JSON with a friendly message.
   app.use((err, _req, res, _next) => {
+    if ((err.errcode & 0xff) === 13) {
+      console.error(err)
+      return res.status(507).json({ error: 'The disk is full, so this was not saved. Free some space on the main computer and try again.' })
+    }
     const status = err.status || (err.type === 'entity.parse.failed' ? 400 : 500)
     if (status >= 500) console.error(err)
     res.status(status).json({ error: status >= 500 ? 'Something went wrong on the server' : status === 413 ? 'This file is too large' : err.message })

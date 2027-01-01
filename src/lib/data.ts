@@ -66,10 +66,16 @@ export interface PartyOutstanding {
 /** Outstanding per party: opening balance + bill totals − amounts paid/received. */
 export function outstanding(d: AllData, type: PartyType): PartyOutstanding[] {
   const trades = type === 'customer' ? d.sales : d.purchases
+  const byParty = new Map<number, typeof trades>()
+  for (const t of trades) {
+    const list = byParty.get(t.partyId)
+    if (list) list.push(t)
+    else byParty.set(t.partyId, [t])
+  }
   return d.parties
     .filter((p) => p.type === type)
     .map((party) => {
-      const t = trades.filter((x) => x.partyId === party.id)
+      const t = byParty.get(party.id!) || []
       const billed = sum(t, (x) => x.total)
       const paid = sum(t, (x) => x.paid)
       return {
