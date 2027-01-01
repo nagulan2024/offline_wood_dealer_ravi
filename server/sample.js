@@ -1,6 +1,6 @@
 import { nextBillNo } from './db.js'
+import { round2 } from './round.js'
 
-const round2 = (n) => Math.round((n + Number.EPSILON) * 100) / 100
 const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 const pick = (a) => a[Math.floor(Math.random() * a.length)]
 

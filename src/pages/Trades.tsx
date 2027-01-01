@@ -4,8 +4,8 @@ import type { DefaultCharges, Trade, Unit } from '../lib/db'
 import { ChargesEditor, chargesError, chargesNet, toCharges, toLines, type ChargeLine } from '../components/Charges'
 import { api, ApiError } from '../lib/api'
 import { mutate, refresh } from '../lib/store'
-import { matches, sum, useAllData } from '../lib/data'
-import { fmtDate, kg, money, qty, isOverdue, paymentDates, rangeLabel, round2, toTons, today } from '../lib/format'
+import { matches, sum, sumTons, useAllData } from '../lib/data'
+import { fmtDate, kg, money, qty, isOverdue, paymentDates, rangeLabel, round2, round3, today } from '../lib/format'
 import { compressImage } from '../lib/image'
 import { PayBadge, PaySelect } from '../components/Bank'
 import { CASH, payLabel, type PayChoice } from '../lib/banks'
@@ -46,7 +46,7 @@ export function TradesPage({ kind }: { kind: Kind }) {
     )
   }, [data, kind, range, q, status])
 
-  const tot = { total: sum(rows, (r) => r.total), paid: sum(rows, (r) => r.paid), balance: sum(rows, (r) => r.balance), tons: sum(rows, (r) => toTons(r.quantity, r.unit)) }
+  const tot = { total: sum(rows, (r) => r.total), paid: sum(rows, (r) => r.paid), balance: sum(rows, (r) => r.balance), tons: sumTons(rows) }
 
   const remove = async (t: Trade) => {
     if (await confirm({ title: `Delete ${T.one}?`, message: `${t.billNo} for ${t.partyName} (${money(t.total)}) will be deleted permanently.`, confirmText: 'Delete', danger: true })) {
@@ -169,7 +169,7 @@ export function TradesPage({ kind }: { kind: Kind }) {
                   { header: 'Total', value: (r) => r.total, type: 'money' },
                   { header: T.paidShort, value: (r) => r.paid, type: 'money' },
                   { header: 'Balance', value: (r) => r.balance, type: 'money' },
-                  { header: 'Paid by', value: (r) => payLabel(r.mode, r.bankAccountId, data?.bankAccounts) },
+                  { header: 'Paid by', value: (r) => (r.payments.length ? payLabel(r.payments[r.payments.length - 1].mode, r.payments[r.payments.length - 1].bankAccountId, data?.bankAccounts) : '') },
                 ],
                 totals: { Date: 'Total', Total: tot.total, [T.paidShort]: tot.paid, Balance: tot.balance },
                 summary: [
@@ -294,8 +294,8 @@ export function TradeForm({ kind, trade, onClose }: { kind: Kind; trade: Trade |
   const tare = Number(f.tareWeight) || 0
   const net = gross - tare
   const weightError = !weighed ? '' : f.grossWeight === '' ? 'Enter the gross weight' : f.tareWeight === '' ? 'Enter the tare weight' : gross < tare ? 'Gross weight is less than tare weight. Check the slip.' : net === 0 ? 'Net weight is 0' : ''
-  const netQty = weighed && !weightError ? round2(f.unit === 'ton' ? net / 1000 : net) : 0
-  const quantity = weighed ? (weightError ? 0 : f.unit === 'ton' ? Math.round(net) / 1000 : net) : Number(f.quantity) || 0
+  const netQty = weighed && !weightError ? round3(f.unit === 'ton' ? net / 1000 : net) : 0
+  const quantity = weighed ? (weightError ? 0 : round3(f.unit === 'ton' ? net / 1000 : net)) : Number(f.quantity) || 0
   const hasPhoto = photo === undefined ? !!trade?.hasPhoto : !!photo
   const pickPhoto = async (file?: File) => {
     if (!file) return
@@ -325,10 +325,13 @@ export function TradeForm({ kind, trade, onClose }: { kind: Kind; trade: Trade |
   const balance = round2(total - paid)
   const later = f.paymentDate > today()
   const paidChanged = paid !== (trade?.paid ?? 0)
+  const paidMore = paid > (trade?.paid ?? 0)
   // An untouched date to pay is never used as the date of a payment.
   const keepsDue = showsDue && !dateTouched
   // The date applies to a change in the paid amount, or corrects a single payment when the field shows that payment's date.
-  const dateUsed = paid > 0 && !keepsDue && (paidChanged || (!!only && !showsDue))
+  const dateUsed = paid > 0 && !keepsDue && (paidMore || (!showsDue && (paidChanged || !!only)))
+  // A payment already made on that date is not a date to pay: saving it as one would mark the rest of the bill overdue the next day.
+  const datePaidOnly = dateUsed && !!f.paymentDate && !later
   // Money can be paid in advance, before the bill date; a date to pay cannot be before it.
   const advanceOk = paid > 0 && !showsDue
   const isNewParty = f.partyName.trim() && !parties.some((p) => p.name.toLowerCase() === f.partyName.trim().toLowerCase())
@@ -355,7 +358,7 @@ export function TradeForm({ kind, trade, onClose }: { kind: Kind; trade: Trade |
         date: f.date,
         paymentDate: dateUsed ? f.paymentDate || f.date : undefined,
         // undefined keeps the saved date to pay.
-        dueDate: (trade && !dateTouched) || (f.paymentDate && f.paymentDate < f.date) ? undefined : f.paymentDate,
+        dueDate: (trade && !dateTouched) || datePaidOnly || (f.paymentDate && f.paymentDate < f.date) ? undefined : f.paymentDate,
         ...(trade ? { baseUpdatedAt: trade.updatedAt ?? null } : {}),
         partyName: name,
         item: f.item.trim(),
@@ -404,7 +407,7 @@ export function TradeForm({ kind, trade, onClose }: { kind: Kind; trade: Trade |
         <Field label={`${kind === 'sales' ? 'Sales' : 'Purchase'} date *`} className="col-span-1 sm:col-span-3">
           <input type="date" className="input" value={f.date} onChange={set('date')} required />
         </Field>
-        <Field label="Payment date" className="col-span-1 sm:col-span-3" hint={keepsDue && paidChanged && paid > 0 ? <span className="text-slate-500">Date to pay the balance. The change in amount paid is dated today</span> : later ? <span className="text-slate-500">{dateUsed ? 'Amount paid counts as paid, dated this day' : 'To be paid on this date'}</span> : undefined}>
+        <Field label="Payment date" className="col-span-1 sm:col-span-3" hint={keepsDue && paidMore ? <span className="text-slate-500">Date to pay the balance. The change in amount paid is dated today</span> : later ? <span className="text-slate-500">{dateUsed ? 'Amount paid counts as paid, dated this day' : 'To be paid on this date'}</span> : undefined}>
           <input type="date" className="input" value={f.paymentDate} onChange={(e) => (setDateTouched(true), set('paymentDate')(e))} min={advanceOk ? undefined : f.date} />
         </Field>
         <Field label={`${T.party} name *`} className="col-span-2 sm:col-span-6" hint={isNewParty ? <span className="text-brand-700 font-medium">New {T.party.toLowerCase()} will be added to the master list</span> : undefined}>
@@ -440,7 +443,7 @@ export function TradeForm({ kind, trade, onClose }: { kind: Kind; trade: Trade |
             <Field label="Net weight (auto)" className="col-span-2 sm:col-span-2">
               <div className={`input flex items-center justify-between gap-2 font-bold tabular-nums ${weightError && f.grossWeight !== '' && f.tareWeight !== '' ? 'bg-red-50 text-red-700 border-red-200' : 'bg-white text-slate-900'}`}>
                 <span>{weighed && f.grossWeight !== '' && f.tareWeight !== '' ? kg(net) : '—'}</span>
-                {netQty > 0 && f.unit === 'ton' && <span className="text-xs font-semibold text-slate-500">= {qty(Math.round(net) / 1000, 'ton')}</span>}
+                {netQty > 0 && f.unit === 'ton' && <span className="text-xs font-semibold text-slate-500">= {qty(netQty, 'ton')}</span>}
               </div>
             </Field>
             {viewPhoto && hasPhoto && (

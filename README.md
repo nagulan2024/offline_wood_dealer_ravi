@@ -49,6 +49,17 @@ Every list has date-range and name search filters, and exports to **PDF**, **Exc
 
 All data is in `data/wood-dealer.db`. Backups are **Excel files (.xlsx)**: they open in Excel (a sheet per part of the data) and **Restore from file** loads them back. Older `.json` backups still restore. Turn on **Settings → Automatic backup** (daily, every 1, 2 or 4 weeks) to save a backup file to a folder by itself, such as a pen drive or your Google Drive or OneDrive folder; it keeps the last copies you choose. You can also use **Settings → Download backup** (a JSON file) and keep it somewhere safe; **Restore from file** loads it into any installation. You can also copy the `data` folder while the app is closed.
 
+## Windows app (.exe)
+
+`WoodDealer.exe` needs no Node.js: double-click it. On the first start it looks for older accounts in Downloads, Desktop, Documents and OneDrive, and copies the ones you choose (the old copy is not changed). It keeps the accounts in `WoodDealer\data` in your home folder. The "Windows app" workflow builds and tests it on Windows; see `windows/build.mjs`.
+
+## If something goes wrong
+
+- The app saves a copy of the accounts once a day in `data/safety` and keeps the last 7. It also saves one just before a restore or "Delete all business data".
+- If the accounts file is damaged or missing at start-up, the app offers the newest good copy. Type `YES` to use it; the damaged file is kept.
+- Errors are written to `data/app-log.txt`.
+- These copies are on the same computer, so also set Settings > Automatic backup to a pen drive or Google Drive folder.
+
 ## For developers
 
 ```bash

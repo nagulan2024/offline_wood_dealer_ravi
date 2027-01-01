@@ -1,4 +1,7 @@
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
+
+/** Rows drawn at first, and added by each "Show more". Drawing many thousands at once freezes the page. */
+const PAGE = 200
 
 export interface Column<T> {
   key: string
@@ -26,7 +29,17 @@ export function DataTable<T>({
   footer?: Record<string, ReactNode>
   empty?: ReactNode
 }) {
+  const [limit, setLimit] = useState(PAGE)
   if (!rows.length) return <>{empty}</>
+  const shown = rows.length > limit ? rows.slice(0, limit) : rows
+  const more = rows.length > shown.length && (
+    <div className="px-4 py-3 flex flex-wrap items-center justify-center gap-3 text-sm text-slate-500 border-t border-slate-100">
+      Showing {shown.length} of {rows.length}. Totals and exports include all of them.
+      <button type="button" className="btn-secondary btn-sm" onClick={() => setLimit(limit + PAGE)}>
+        Show more
+      </button>
+    </div>
+  )
   const title = columns.find((c) => c.mobile === 'title')
   const subtitle = columns.filter((c) => c.mobile === 'subtitle')
   const value = columns.find((c) => c.mobile === 'value')
@@ -47,7 +60,7 @@ export function DataTable<T>({
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
-            {rows.map((r) => (
+            {shown.map((r) => (
               <tr key={rowKey(r)} className={`group hover:bg-slate-50/80 ${onRowClick ? 'cursor-pointer' : ''}`} onClick={() => onRowClick?.(r)}>
                 {columns.map((c) => (
                   <td key={c.key} className={`td ${c.align === 'right' ? 'num' : ''}`}>
@@ -78,7 +91,7 @@ export function DataTable<T>({
       </div>
       {/* Mobile cards */}
       <div className="md:hidden divide-y divide-slate-100">
-        {rows.map((r) => (
+        {shown.map((r) => (
           <div key={rowKey(r)} className={`px-4 py-3.5 ${onRowClick ? 'active:bg-slate-50' : ''}`} onClick={() => onRowClick?.(r)}>
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
@@ -123,6 +136,7 @@ export function DataTable<T>({
           </div>
         )}
       </div>
+      {more}
     </>
   )
 }

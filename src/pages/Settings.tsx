@@ -9,7 +9,7 @@ import { downloadBlob, exportBookExcel, exportBookPDF, printBook } from '../lib/
 import { fullReport } from '../lib/fullReport'
 import { readXlsxSheets } from '../lib/readXlsx'
 import { useAllData } from '../lib/data'
-import { isPin, PIN_MSG, pinDigits, rangeLabel, round2 } from '../lib/format'
+import { isPin, PIN_MSG, pinDigits, rangeLabel, round2, today } from '../lib/format'
 import { DateRangePicker, useDateRange } from '../components/Filters'
 import { Badge, Field, Modal, PageHeader, Segmented, useUi } from '../components/ui'
 import { SectionCard } from '../components/Layout'
@@ -354,14 +354,14 @@ function BackupCard() {
   const { logout } = useAuth()
   const fileRef = useRef<HTMLInputElement>(null)
   const { version } = useStore()
-  const [meta, setMeta] = useState<{ lastBackup: number; counts: Record<'sales' | 'purchases' | 'expenses' | 'parties', number> }>()
+  const [meta, setMeta] = useState<{ lastBackup: number; counts: Record<'sales' | 'purchases' | 'expenses' | 'parties' | 'capital' | 'personal' | 'bankAccounts', number> }>()
   useEffect(() => {
     api<typeof meta>('/meta').then(setMeta).catch(() => {})
   }, [version])
   const last = meta?.lastBackup
   const counts = meta?.counts
   const [busy, setBusy] = useState(false)
-  const empty = counts && counts.sales + counts.purchases + counts.expenses + counts.parties === 0
+  const empty = counts && Object.values(counts).every((n) => !n)
   const onRestore = async (file?: File) => {
     if (!file) return
     const ok = await confirm({
@@ -409,7 +409,7 @@ function BackupCard() {
               try {
                 const res = await fetch('./api/backup', { headers: { Authorization: `Bearer ${getToken()}` } })
                 if (!res.ok) throw new Error('Backup failed')
-                downloadBlob(await res.blob(), `wood-dealer-backup-${new Date().toISOString().slice(0, 10)}.xlsx`)
+                downloadBlob(await res.blob(), `wood-dealer-backup-${today()}.xlsx`)
                 toast('Backup downloaded as an Excel file')
                 refresh()
               } catch (e) {
@@ -452,13 +452,17 @@ function BackupCard() {
                 if (
                   await confirm({
                     title: 'Delete all business data?',
-                    message: 'Every purchase, sale, payment, supplier and customer will be deleted from the database. Users and business details stay. Download a backup first if you may need this data.',
+                    message: 'Every purchase, sale, payment, supplier, customer, bank account and capital entry will be deleted from the database. Users and business details stay. Download a backup first if you may need this data.',
                     confirmText: 'Delete everything',
                     danger: true,
                   })
                 ) {
-                  await mutate(() => api('/wipe', { body: {} }))
-                  toast('All business data deleted')
+                  try {
+                    await mutate(() => api('/wipe', { body: {} }))
+                    toast('All business data deleted')
+                  } catch (e) {
+                    toast((e as Error).message, 'error')
+                  }
                 }
               }}
             >

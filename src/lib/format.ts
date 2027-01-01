@@ -14,7 +14,12 @@ export const moneyShort = (n: number) => {
 /** Plain number with Indian grouping, for PDF/Excel where the ₹ glyph may not render. */
 export const amount = (n: number) => new Intl.NumberFormat('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(round2(n || 0))
 export const qty = (n: number, unit?: Unit) => `${num.format(n || 0)}${unit ? ' ' + unit : ''}`
-export const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100
+// toPrecision(15) drops binary noise first (0.5 x 20.15 = 10.075 becomes 10.08, not 10.07); "+ 0" turns -0 into 0.
+// Keep in step with server/round.js.
+const round = (n: number, f: number) => Math.round(Number((n * f).toPrecision(15))) / f + 0
+export const round2 = (n: number) => round(n, 100)
+/** For weights in tons: 3 decimals is 1 kg. */
+export const round3 = (n: number) => round(n, 1000)
 export const toTons = (q: number, unit: Unit) => (unit === 'kg' ? q / 1000 : q)
 
 const pad = (n: number) => String(n).padStart(2, '0')
@@ -95,8 +100,10 @@ export const PRESET_LABELS: Record<RangePreset, string> = {
 }
 
 export function rangeLabel(r: DateRange) {
-  if (r.preset === 'all') return 'All time'
+  if (r.preset === 'all' || (!r.from && !r.to)) return 'All time'
   if (r.from === r.to) return fmtDate(r.from)
+  if (!r.from) return `Up to ${fmtDate(r.to)}`
+  if (!r.to) return `From ${fmtDate(r.from)}`
   return `${fmtDate(r.from)} to ${fmtDate(r.to)}`
 }
 

@@ -34,13 +34,24 @@ const subscribe = (f: () => void) => {
 }
 
 let inflight: Promise<void> | null = null
-export function refresh() {
-  if (!getToken()) return Promise.resolve()
-  inflight ??= Promise.all([api<AllData>('/data'), api<BusinessProfile>('/settings/business')])
-    .then(([data, business]) => emit({ data, business }))
+/**
+ * Loads the data again. Calls made while a load is running share it, unless fresh is set: after a change or a sign-in
+ * the running load may hold the old data, so a new one starts and the old answer is dropped.
+ */
+export function refresh(fresh = false): Promise<void> {
+  const token = getToken()
+  if (!token) return Promise.resolve()
+  if (inflight && !fresh) return inflight
+  const load: Promise<void> = Promise.all([api<AllData>('/data'), api<BusinessProfile>('/settings/business')])
+    .then(([data, business]) => {
+      if (inflight === load && getToken() === token) emit({ data, business })
+    })
     .catch(() => {})
-    .finally(() => (inflight = null))
-  return inflight
+    .finally(() => {
+      if (inflight === load) inflight = null
+    })
+  inflight = load
+  return load
 }
 
 export function clearStore() {
@@ -54,7 +65,7 @@ export function setBusiness(business: BusinessProfile) {
 /** Run a change on the server, then reload the shared data. */
 export async function mutate<T>(fn: () => Promise<T>): Promise<T> {
   const r = await fn()
-  await refresh()
+  await refresh(true)
   return r
 }
 

@@ -191,7 +191,7 @@ export function PartiesPage({ type }: { type: PartyType }) {
         )}
       </SectionCard>
       {editing !== undefined && <PartyForm type={type} party={editing} open onClose={() => setEditing(undefined)} />}
-      {view && data && <PartyLedger row={view} type={type} onClose={() => setView(null)} />}
+      {view && data && <PartyLedger row={outstanding(data, type).find((r) => r.party.id === view.party.id) ?? view} type={type} onClose={() => setView(null)} />}
     </>
   )
 }

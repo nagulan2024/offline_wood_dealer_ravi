@@ -1,8 +1,8 @@
 // The full backup report: every part of the accounts in one PDF, Excel workbook or print-out.
 import type { ExportSpec } from './export'
-import { cashBook, cashSummary, groupByPeriod, outstanding, PERSONAL_KIND_LABELS, personalBook, personalSummary, stockTons, sum, totalsFor, type AllData, type CashRow, type PersonalRow } from './data'
+import { cashBook, cashSummary, groupByPeriod, outstanding, PERSONAL_KIND_LABELS, personalBook, personalSummary, stockTons, sum, sumTons, totalsFor, type AllData, type CashRow, type PersonalRow } from './data'
 import { accountLabel, payLabel } from './banks'
-import { CATEGORY_LABELS, fmtMonth, inRange, money, round2, toTons, type DateRange, fmtDate, paymentDates } from './format'
+import { CATEGORY_LABELS, fmtMonth, inRange, money, round2, type DateRange, fmtDate, paymentDates } from './format'
 import type { Expense, Trade } from './db'
 import { CASH_KIND_LABELS } from './data'
 
@@ -50,7 +50,7 @@ export function fullReport(d: AllData, range: DateRange, periodLabel: string): S
       totals: { Date: 'Total', Total: sum(rows, (x) => x.total), [paid]: sum(rows, (x) => x.paid), Balance: sum(rows, (x) => x.balance) },
       summary: [
         ['Entries', String(rows.length)],
-        ['Quantity', `${round2(sum(rows, (x) => toTons(x.quantity, x.unit)))} ton`],
+        ['Quantity', `${sumTons(rows)} ton`],
         ['Total', rs(sum(rows, (x) => x.total))],
       ],
     }

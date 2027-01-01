@@ -1,3 +1,4 @@
+import { ErrorBoundary } from './ErrorBoundary'
 import { useEffect, useState, type ReactNode } from 'react'
 import { NavLink, Outlet, useLocation } from 'react-router-dom'
 import {
@@ -158,7 +159,9 @@ export function Layout() {
             {DEMO_EMPTY ? 'Online demo, starting empty like a new install.' : 'Online demo with sample data.'} You can add and change entries; they are cleared when the page reloads.
           </div>
         )}
-        <Outlet />
+        <ErrorBoundary at={loc.pathname + loc.search}>
+          <Outlet />
+        </ErrorBoundary>
       </main>
 
       {/* Bottom nav (phones) */}

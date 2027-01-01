@@ -432,3 +432,86 @@ test('resetting a password signs that user out; large backups restore, for the o
     own.close()
   }
 })
+
+/** Runs fn against its own new database and server, signed in as the owner. */
+async function withOwnServer(fn, opts) {
+  const own = createApp(openDb(':memory:'), opts).listen(0)
+  await new Promise((r) => own.once('listening', r))
+  const main = base_url
+  base_url = `http://127.0.0.1:${own.address().port}/api`
+  try {
+    const token = (await call('/setup', { body: { business: 'B', fullName: 'O', username: 'own', password: '1234' } })).data.token
+    await fn((path, body, method) => call(path, { token, body, method }))
+  } finally {
+    base_url = main
+    own.closeAllConnections()
+    own.close()
+  }
+}
+
+test('lowering the only payment on a bill corrects it, without a minus line', () =>
+  withOwnServer(async (send) => {
+    const bill = { date: '2026-12-01', partyName: 'Typo', quantity: 1, unit: 'ton', rate: 5000, paid: 5000, mode: 'cash' }
+    const made = (await send('/trades/sales', bill)).data
+    const path = `/trades/sales/${made.id}`
+    const lines = (r) => r.data.payments.map((p) => [p.date, p.mode, p.amount])
+    const fixed = await send(path, { ...bill, paid: 500, mode: 'bank', paymentDate: '2026-12-02' }, 'PUT')
+    assert.deepEqual(lines(fixed), [['2026-12-02', 'bank', 500]])
+    assert.equal(fixed.data.balance, 4500)
+    assert.deepEqual(lines(await send(path, { ...bill, paid: 0 }, 'PUT')), [])
+    // A raised amount is still a second payment, and with two payments a lower amount is still an adjustment.
+    await send(path, { ...bill, paid: 1000 }, 'PUT')
+    assert.deepEqual(lines(await send(path, { ...bill, paid: 3000, mode: 'upi', paymentDate: '2026-12-05' }, 'PUT')).map((l) => l[2]), [1000, 2000])
+    assert.deepEqual(lines(await send(path, { ...bill, paid: 2500, paymentDate: '2026-12-06' }, 'PUT')).map((l) => l[2]), [1000, 2000, -500])
+  }))
+
+test('half a paisa rounds up, and an IFSC typed with a space is accepted', () =>
+  withOwnServer(async (send) => {
+    const sale = await send('/trades/sales', { date: '2026-12-01', partyName: 'Round', quantity: 0.5, unit: 'ton', rate: 20.15, paid: 0 })
+    assert.equal(sale.data.total, 10.08)
+    assert.equal((await send('/bank-accounts', { bankName: 'SBI', ifsc: 'sbin 0001234' })).data.ifsc, 'SBIN0001234')
+  }))
+
+test('sample data is refused when only capital is entered', () =>
+  withOwnServer(async (send) => {
+    await send('/capital', { date: '2026-12-01', type: 'opening', amount: 100, mode: 'cash' })
+    assert.equal((await send('/sample', {})).status, 400)
+  }))
+
+test('automatic backup: an empty folder means the default one, which follows the database', async () => {
+  const fs = await import('node:fs')
+  const os = await import('node:os')
+  const path = await import('node:path')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wd-default-'))
+  const folder = path.join(dir, 'backups')
+  const db = openDb(':memory:')
+  const own = createApp(db, { dbFile: path.join(dir, 'x.db') }).listen(0)
+  await new Promise((r) => own.once('listening', r))
+  const main = base_url
+  base_url = `http://127.0.0.1:${own.address().port}/api`
+  try {
+    const token = (await call('/setup', { body: { business: 'B', fullName: 'O', username: 'own', password: '1234' } })).data.token
+    for (const typed of ['', folder]) {
+      const r = await call('/auto-backup', { token, method: 'PUT', body: { every: 'daily', folder: typed, keep: 5 } })
+      assert.equal(r.status, 200)
+      assert.equal(r.data.folder, folder)
+      assert.equal(JSON.parse(db.prepare("SELECT value FROM settings WHERE key = 'autoBackup'").get().value).folder, '')
+    }
+  } finally {
+    base_url = main
+    own.closeAllConnections()
+    own.close()
+    fs.rmSync(dir, { recursive: true })
+  }
+})
+
+test('a wrong PIN changes nothing on the user, and impossible amounts are refused', () =>
+  withOwnServer(async (send) => {
+    const u = (await send('/users', { fullName: 'Staff', username: 'stf', password: '5678', role: 'staff' })).data
+    assert.equal((await send(`/users/${u.id}`, { active: false, password: '12' }, 'PUT')).status, 400)
+    assert.equal((await send('/users')).data.find((x) => x.id === u.id).active, true)
+    const bill = { date: '2026-12-01', partyName: 'Big', quantity: 1, unit: 'ton', paid: 0 }
+    assert.equal((await send('/trades/sales', { ...bill, rate: 1e300 })).status, 400)
+    assert.equal((await send('/trades/sales', { ...bill, rate: 9_99_99_999 })).status, 200)
+    assert.equal((await send('/expenses', { date: '2026-12-01', category: 'other', paidTo: 'x', amount: 1e12, mode: 'cash' })).status, 400)
+  }))

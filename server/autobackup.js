@@ -1,6 +1,7 @@
 // Automatic backups: the same JSON file as "Download backup", written to a folder on a schedule.
 import fs from 'node:fs'
 import path from 'node:path'
+import { dailyCopy } from './safety.js'
 import { getSetting, setSetting } from './db.js'
 import { writeXlsx } from './xlsx.js'
 
@@ -148,7 +149,14 @@ export function runBackup(db, dbFile, reason = 'scheduled') {
   try {
     checkFolder(folder)
     const file = path.join(folder, `${PREFIX}${stamp(new Date(at))}.xlsx`)
-    fs.writeFileSync(file, buildBackupXlsx(db))
+    // Written under another name first, so a half-written file is never counted as a backup.
+    try {
+      fs.writeFileSync(`${file}.part`, buildBackupXlsx(db))
+      fs.renameSync(`${file}.part`, file)
+    } catch (e) {
+      fs.rmSync(`${file}.part`, { force: true })
+      throw e
+    }
     // Only our own automatic backup files are ever removed.
     const old = fs
       .readdirSync(folder)
@@ -171,7 +179,21 @@ export function runBackup(db, dbFile, reason = 'scheduled') {
 
 /** Runs a backup when one is due: now at start-up, then checked every 15 minutes while the app is open. */
 export function startScheduler(db, dbFile, log = console) {
+  // An error here must never close the app: it is logged and tried again later.
   const tick = () => {
+    for (const job of [safety, scheduled]) {
+      try {
+        job()
+      } catch (e) {
+        log.error(`  Backup check failed: ${e.message}`)
+      }
+    }
+  }
+  const safety = () => {
+    const file = dailyCopy(db, dbFile)
+    if (file) log.log(`  Safety copy saved: ${file}`)
+  }
+  const scheduled = () => {
     const s = status(db, dbFile)
     if (s.every === 'off' || s.nextAt > Date.now()) return
     // After a failure, wait an hour before trying again.

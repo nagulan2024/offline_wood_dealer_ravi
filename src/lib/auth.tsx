@@ -64,12 +64,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     })()
   }, [attempt])
 
+  // Entries made on another phone or computer show when this window is opened again.
+  useEffect(() => {
+    if (!user) return
+    const onFocus = () => document.visibilityState === 'visible' && refresh()
+    window.addEventListener('focus', onFocus)
+    document.addEventListener('visibilitychange', onFocus)
+    return () => {
+      window.removeEventListener('focus', onFocus)
+      document.removeEventListener('visibilitychange', onFocus)
+    }
+  }, [user])
+
   const login = useCallback(async (username: string, password: string, remember: boolean) => {
     try {
       const r = await api<{ token: string; user: SessionUser }>('/login', { body: { username, password, remember } })
       setToken(r.token, remember)
       setUser(r.user)
-      refresh()
+      refresh(true)
       return null
     } catch (e) {
       return (e as Error).message
@@ -81,7 +93,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setToken(r.token, false)
     setNeedsSetup(false)
     setUser(r.user)
-    refresh()
+    refresh(true)
   }, [])
 
   return (

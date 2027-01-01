@@ -2,8 +2,10 @@ import os from 'node:os'
 import express from 'express'
 import { getSetting, nextBillNo, setSetting, toBankAccount, toCapital, toExpense, toParty, toPersonal, toTrade, toUser, tx } from './db.js'
 import { authenticate, createSession, hashPassword, ownerOnly, verifyPassword } from './auth.js'
+import { round2, round3 } from './round.js'
+import { copyBeforeChange } from './safety.js'
 import { loadSampleData } from './sample.js'
-import { APP, backupFromSheets, buildBackup, buildBackupXlsx, checkFolder, runBackup, SCHEDULES, status as autoStatus, TABLES } from './autobackup.js'
+import { APP, backupFromSheets, buildBackup, buildBackupXlsx, checkFolder, defaultFolder, runBackup, SCHEDULES, status as autoStatus, TABLES } from './autobackup.js'
 
 const KINDS = ['purchases', 'sales']
 const MODES = ['cash', 'bank', 'upi', 'cheque']
@@ -11,10 +13,13 @@ const CATEGORIES = ['lorry', 'labour', 'other']
 const CAPITAL_TYPES = ['opening', 'add', 'withdraw']
 const PERSONAL_TYPES = ['deposit', 'credit', 'received']
 const MAX_PHOTO = 3 * 1024 * 1024 // characters of the data URL
-const round2 = (n) => Math.round((n + Number.EPSILON) * 100) / 100
-const round3 = (n) => Math.round((n + Number.EPSILON) * 1000) / 1000
 const str = (v, max = 500) => String(v ?? '').trim().slice(0, max)
 const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : NaN)
+// Rs 1,000 crore. More than this is a typing mistake, and would spoil every total in the app.
+const MAX_AMOUNT = 1e10
+const checkMax = (amount) => {
+  if (Math.abs(amount) > MAX_AMOUNT) bad('This amount is too large. Check the numbers.')
+}
 // A real calendar date: 2026-99-99 and 2026-02-30 are refused.
 const isDate = (v) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && new Date(`${v}T00:00:00Z`).toJSON()?.slice(0, 10) === v
 const USERNAME = /^[a-z0-9._-]{3,40}$/
@@ -165,6 +170,7 @@ export function createApp(db, { dbFile = '' } = {}) {
     if (!name) bad('Name is required')
     const opening = num(b.openingBalance || 0)
     if (Number.isNaN(opening)) bad('Opening balance must be a number')
+    checkMax(opening)
     return { name, phone: str(b.phone, 40), address: str(b.address, 300), opening_balance: round2(opening), notes: str(b.notes, 1000) }
   }
   const dupParty = (type, name, id = 0) => q('SELECT id FROM parties WHERE type = ? AND name = ? COLLATE NOCASE AND id != ?').get(type, name, id)
@@ -225,6 +231,7 @@ export function createApp(db, { dbFile = '' } = {}) {
     const charges = chargesInput(b.charges)
     const total = round2(quantity * rate + charges.reduce((a, c) => a + c.sign * c.amount, 0))
     if (!(total > 0)) bad('The bill total must be more than 0. Check the deductions.')
+    checkMax(total)
     if (Number.isNaN(paid) || paid < 0) bad('Amount paid cannot be negative')
     if (paid > total + 0.004) bad('Amount paid cannot be more than the total')
     return {
@@ -346,9 +353,14 @@ export function createApp(db, { dbFile = '' } = {}) {
       if (t.dueDate !== undefined) q('UPDATE trades SET due_date = ? WHERE id = ?').run(t.dueDate, cur.id)
       savePhoto(cur.id, t.photo)
       // Keep the payment history adding up to the paid amount.
-      const sumPaid = q('SELECT COALESCE(SUM(amount), 0) s FROM trade_payments WHERE trade_id = ?').get(cur.id).s
-      const diff = round2(t.paid - sumPaid)
-      if (Math.abs(diff) > 0.004) addPayment(cur.id, { date: t.paymentDate || today(), amount: diff, mode: t.mode, bank_account_id: t.bank_account_id, note: 'Adjusted on edit' })
+      const before = q('SELECT id, amount FROM trade_payments WHERE trade_id = ?').all(cur.id)
+      const diff = round2(t.paid - before.reduce((a, p) => a + p.amount, 0))
+      // Lowering the only payment corrects that payment. A minus line beside it would put the wrong
+      // amounts in the cash book when the date, mode or bank changes too.
+      if (diff < -0.004 && before.length === 1) {
+        if (t.paid > 0) q('UPDATE trade_payments SET amount = ? WHERE id = ?').run(t.paid, before[0].id)
+        else q('DELETE FROM trade_payments WHERE id = ?').run(before[0].id)
+      } else if (Math.abs(diff) > 0.004) addPayment(cur.id, { date: t.paymentDate || today(), amount: diff, mode: t.mode, bank_account_id: t.bank_account_id, note: 'Adjusted on edit' })
       // With a single payment, the form shows that payment's date, mode and bank, so it can be corrected here.
       const pays = q('SELECT * FROM trade_payments WHERE trade_id = ?').all(cur.id)
       if (pays.length === 1) q('UPDATE trade_payments SET date = ?, mode = ?, bank_account_id = ? WHERE id = ?').run(t.paymentDate || pays[0].date, t.mode, t.bank_account_id, pays[0].id)
@@ -398,6 +410,7 @@ export function createApp(db, { dbFile = '' } = {}) {
     if (!paidTo) bad('Enter who was paid')
     const amount = round2(num(b.amount))
     if (!(amount > 0)) bad('Amount must be more than 0')
+    checkMax(amount)
     return { date: b.date, category: b.category, paid_to: paidTo, amount, mode: MODES.includes(b.mode) ? b.mode : 'cash', bank_account_id: bankFor(b), vehicle_no: str(b.vehicleNo, 30).toUpperCase(), notes: str(b.notes, 1000) }
   }
   app.post('/api/expenses', (req, res) => {
@@ -423,6 +436,7 @@ export function createApp(db, { dbFile = '' } = {}) {
     if (!PERSONAL_TYPES.includes(b.type)) bad('Choose deposit, credit or money received')
     const amount = round2(num(b.amount))
     if (!(amount > 0)) bad('Amount must be more than 0')
+    checkMax(amount)
     const person = str(b.person, 120)
     if (!person) bad('Enter the person name')
     return { date: b.date, type: b.type, person, place: str(b.place, 120), amount, mode: MODES.includes(b.mode) ? b.mode : 'cash', bank_account_id: bankFor(b), notes: str(b.notes, 1000) }
@@ -450,6 +464,7 @@ export function createApp(db, { dbFile = '' } = {}) {
     if (!CAPITAL_TYPES.includes(b.type)) bad('Choose opening capital, add capital or withdraw capital')
     const amount = round2(num(b.amount))
     if (!(amount > 0)) bad('Amount must be more than 0')
+    checkMax(amount)
     const mode = MODES.includes(b.mode) ? b.mode : 'cash'
     const bank = mode === 'cash' ? null : bankFor(b)
     // One opening capital for cash and one for each bank account, so each shows its own starting amount.
@@ -478,12 +493,12 @@ export function createApp(db, { dbFile = '' } = {}) {
   const bankInput = (b) => {
     const bankName = str(b.bankName, 80)
     if (!bankName) bad('Bank name is required')
-    const ifsc = str(b.ifsc, 11).toUpperCase().replace(/\s/g, '')
+    const ifsc = str(b.ifsc, 30).toUpperCase().replace(/\s/g, '')
     if (ifsc && !/^[A-Z]{4}0[A-Z0-9]{6}$/.test(ifsc)) bad('IFSC should look like SBIN0001234 (11 letters and numbers)')
     const logo = b.logo ? String(b.logo) : ''
     if (logo && (!/^data:image\/(png|jpeg|webp|svg\+xml);base64,[A-Za-z0-9+/=]+$/.test(logo) || logo.length > 400000)) bad('The logo must be a small PNG, JPEG, WebP or SVG image')
     return {
-      bank: /^[a-z0-9]{1,20}$/.test(b.bank) ? b.bank : 'other',
+      bank: /^[a-z0-9]{1,20}$/.test(b.bank || '') ? b.bank : 'other',
       bank_name: bankName,
       holder: str(b.holder, 120),
       account_no: str(b.accountNo, 30).replace(/\s/g, ''),
@@ -540,6 +555,8 @@ export function createApp(db, { dbFile = '' } = {}) {
     const u = q('SELECT * FROM users WHERE id = ?').get(Number(req.params.id))
     if (!u) throw new HttpError(404, 'Not found')
     const b = req.body || {}
+    // Checked first, so a wrong PIN changes nothing.
+    if (b.password !== undefined && !PIN.test(String(b.password))) bad(PIN_MSG)
     if (typeof b.active === 'boolean' && b.active !== !!u.active) {
       if (u.id === req.user.id) bad('You cannot disable your own account')
       if (!b.active && u.role === 'owner' && activeOwners() <= 1) bad('At least one active owner is required')
@@ -547,7 +564,6 @@ export function createApp(db, { dbFile = '' } = {}) {
       if (!b.active) q('DELETE FROM sessions WHERE user_id = ?').run(u.id)
     }
     if (b.password !== undefined) {
-      if (!PIN.test(String(b.password))) bad(PIN_MSG)
       const { salt, hash } = hashPassword(String(b.password))
       q('UPDATE users SET salt = ?, hash = ? WHERE id = ?').run(salt, hash, u.id)
       // Sign that user out everywhere (but not the owner doing this, if it is their own).
@@ -584,6 +600,7 @@ export function createApp(db, { dbFile = '' } = {}) {
         expenses: n('SELECT COUNT(*) n FROM expenses'),
         capital: n('SELECT COUNT(*) n FROM capital'),
         personal: n('SELECT COUNT(*) n FROM personal'),
+        bankAccounts: n('SELECT COUNT(*) n FROM bank_accounts'),
         parties: n('SELECT COUNT(*) n FROM parties'),
       },
     })
@@ -608,9 +625,11 @@ export function createApp(db, { dbFile = '' } = {}) {
     if (!(b.every in SCHEDULES)) bad('Choose how often to back up')
     const keep = Number(b.keep)
     if (!Number.isInteger(keep) || keep < 1 || keep > 365) bad('Keep between 1 and 365 copies')
-    const folder = str(b.folder, 400)
+    // Empty means the default folder. It is saved as empty, so it follows the app when the data is moved.
+    const typed = str(b.folder, 400)
+    const folder = typed === defaultFolder(dbFile) ? '' : typed
     try {
-      if (b.every !== 'off') checkFolder(folder)
+      if (b.every !== 'off') checkFolder(folder || defaultFolder(dbFile))
     } catch (e) {
       bad(e.message)
     }
@@ -626,10 +645,22 @@ export function createApp(db, { dbFile = '' } = {}) {
     res.json(autoStatus(db, dbFile))
   })
 
+  /** Kept in the "safety" folder next to the database, so a mistake can be undone. */
+  const safetyCopy = () => {
+    try {
+      copyBeforeChange(db, dbFile)
+    } catch (e) {
+      console.error(e)
+      bad('Could not save a safety copy first, so nothing was changed. Check that the disk is not full.')
+    }
+  }
   app.post('/api/restore', ownerOnly, express.json({ limit: RESTORE_LIMIT }), (req, res) => {
     // An Excel backup arrives as its sheets (read in the browser); a JSON backup as it is.
     const data = req.body?.format === 'sheets' ? backupFromSheets(req.body.sheets) : req.body || {}
     if (data.app !== APP || data.format !== 'sqlite' || !Array.isArray(data.users) || !data.users.length) bad('This file is not a Wood Dealer backup')
+    if (!TABLES.every((t) => !data[t] || (Array.isArray(data[t]) && data[t].every((r) => r && typeof r === 'object')))) bad('This backup file is damaged. Nothing was changed.')
+    if (!data.users.some((u) => u.role === 'owner' && Number(u.active) === 1)) bad('This backup has no active owner, so nobody could sign in. Nothing was changed.')
+    safetyCopy()
     // This computer's automatic backup setup stays as it is; it is not taken from the file.
     const keepLocal = ['autoBackup', 'autoBackupLast'].map((k) => [k, getSetting(db, k, null)])
     tx(db, () => {
@@ -638,8 +669,13 @@ export function createApp(db, { dbFile = '' } = {}) {
       for (const t of TABLES) {
         for (const row of data[t] || []) {
           const cols = Object.keys(row)
-          if (!cols.every((c) => /^[a-z_]+$/.test(c))) bad('This backup file is damaged')
-          q(`INSERT INTO ${t} (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`).run(...cols.map((c) => row[c]))
+          if (!cols.every((c) => /^[a-z_]+$/.test(c))) bad('This backup file is damaged. Nothing was changed.')
+          try {
+            q(`INSERT INTO ${t} (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`).run(...cols.map((c) => row[c]))
+          } catch (e) {
+            console.error(e)
+            bad('This backup file is damaged. Nothing was changed.')
+          }
         }
       }
       q("DELETE FROM settings WHERE key IN ('autoBackup', 'autoBackupLast')").run()
@@ -649,6 +685,7 @@ export function createApp(db, { dbFile = '' } = {}) {
   })
 
   app.post('/api/wipe', ownerOnly, (_req, res) => {
+    safetyCopy()
     tx(db, () => {
       q('DELETE FROM trade_payments').run()
       q('DELETE FROM trade_photos').run()
@@ -664,7 +701,7 @@ export function createApp(db, { dbFile = '' } = {}) {
   })
 
   app.post('/api/sample', ownerOnly, (req, res) => {
-    if (q('SELECT COUNT(*) n FROM parties').get().n) bad('Sample data can only be loaded when there are no entries')
+    if (['parties', 'expenses', 'capital', 'personal', 'bank_accounts'].some((t) => q(`SELECT COUNT(*) n FROM ${t}`).get().n)) bad('Sample data can only be loaded when there are no entries')
     tx(db, () => loadSampleData(db, req.user.username))
     res.json({ ok: true })
   })
@@ -673,6 +710,10 @@ export function createApp(db, { dbFile = '' } = {}) {
 
   // Errors become JSON with a friendly message.
   app.use((err, _req, res, _next) => {
+    if ((err.errcode & 0xff) === 13) {
+      console.error(err)
+      return res.status(507).json({ error: 'The disk is full, so this was not saved. Free some space on the main computer and try again.' })
+    }
     const status = err.status || (err.type === 'entity.parse.failed' ? 400 : 500)
     if (status >= 500) console.error(err)
     res.status(status).json({ error: status >= 500 ? 'Something went wrong on the server' : status === 413 ? 'This file is too large' : err.message })

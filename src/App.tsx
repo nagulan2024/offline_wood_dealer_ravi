@@ -2,6 +2,7 @@ import { HashRouter, Navigate, Route, Routes } from 'react-router-dom'
 import type { ReactNode } from 'react'
 import { AuthProvider, useAuth } from './lib/auth'
 import { UiProvider } from './components/ui'
+import { ErrorBoundary } from './components/ErrorBoundary'
 import { Layout } from './components/Layout'
 import { LoginPage, SetupPage } from './pages/Login'
 import { Dashboard } from './pages/Dashboard'
@@ -42,6 +43,7 @@ function Gate({ children }: { children: ReactNode }) {
 
 export default function App() {
   return (
+    <ErrorBoundary>
     <UiProvider>
       <AuthProvider>
         <HashRouter>
@@ -66,5 +68,6 @@ export default function App() {
         </HashRouter>
       </AuthProvider>
     </UiProvider>
+    </ErrorBoundary>
   )
 }

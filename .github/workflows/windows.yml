@@ -1,0 +1,33 @@
+name: Windows app
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['claude/**']
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.24.0
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - run: npm install --no-save esbuild@0.28.2 resedit@3.1.1
+      - run: node windows/build.mjs
+      - run: node --disable-warning=ExperimentalWarning windows/test.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: WoodDealer-Windows
+          path: |
+            windows/out/WoodDealer.exe
+            windows/out/shots

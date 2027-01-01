@@ -31,10 +31,21 @@ export function authenticate(db) {
     const token = (req.headers.authorization || '').replace(/^Bearer /, '')
     const row = token && find.get(token)
     if (!row || row.expires_at < Date.now() || !row.active) {
-      if (row) drop.run(token)
+      try {
+        if (row) drop.run(token)
+      } catch (e) {
+        console.error(e)
+      }
       return res.status(401).json({ error: 'Please sign in again' })
     }
-    if (!row.remember) slide.run(Date.now() + IDLE_MS, token)
+    // At most once a minute. If the disk is full, the accounts can still be read.
+    if (!row.remember && row.expires_at < Date.now() + IDLE_MS - 60_000) {
+      try {
+        slide.run(Date.now() + IDLE_MS, token)
+      } catch (e) {
+        console.error(e)
+      }
+    }
     req.token = token
     req.user = toUser(row)
     next()
