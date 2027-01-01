@@ -100,5 +100,20 @@ export function rangeLabel(r: DateRange) {
   return `${fmtDate(r.from)} to ${fmtDate(r.to)}`
 }
 
-export const MODE_LABELS = { cash: 'Cash', bank: 'Bank', upi: 'UPI' } as const
+export const MODE_LABELS = { cash: 'Cash', bank: 'Bank', upi: 'UPI', cheque: 'Cheque' } as const
 export const CATEGORY_LABELS = { lorry: 'Lorry charges', labour: 'Labour charges', other: 'Other expense' } as const
+export const CAPITAL_LABELS = { opening: 'Opening capital', add: 'Capital added', withdraw: 'Capital withdrawn' } as const
+/** Weights in kg with Indian grouping, e.g. 15,000 kg. */
+export const kg = (n: number) => `${new Intl.NumberFormat('en-IN', { maximumFractionDigits: 3 }).format(n || 0)} kg`
+
+/** Passwords are a 4-digit number (PIN). */
+export const isPin = (s: string) => /^\d{4}$/.test(s)
+export const PIN_MSG = 'Password must be a 4-digit number'
+/** Keeps only digits, at most 4: for typing a PIN. */
+export const pinDigits = (v: string) => v.replace(/\D/g, '').slice(0, 4)
+
+/** The dates money was actually paid on, oldest first. Empty when nothing is paid. */
+export const paymentDates = (t: { paid: number; payments: { date: string; amount: number }[] }) =>
+  t.paid > 0 ? [...new Set(t.payments.filter((p) => p.amount > 0).map((p) => p.date))].sort() : []
+
+export const isOverdue = (t: { dueDate?: string; balance: number }) => !!t.dueDate && t.balance > 0.004 && t.dueDate < today()
