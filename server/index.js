@@ -7,6 +7,7 @@ import { exec } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { openDb } from './db.js'
 import { createApp } from './app.js'
+import { startScheduler } from './autobackup.js'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const PORT = Number(process.env.PORT) || 3000
@@ -40,6 +41,7 @@ app.listen(PORT, '0.0.0.0', () => {
   lan.forEach((u) => console.log(`  On phones (same Wi-Fi): ${u}`))
   console.log(`  Database file:      ${DB_FILE}`)
   console.log('  Keep this window open while using the app. Press Ctrl+C to stop.')
+  startScheduler(db, DB_FILE)
   console.log('')
   if (process.argv.includes('--open')) {
     const url = `http://localhost:${PORT}`

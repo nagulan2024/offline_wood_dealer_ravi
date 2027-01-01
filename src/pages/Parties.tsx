@@ -16,12 +16,14 @@ export function PartyForm({ type, party, open, onClose, onSaved }: { type: Party
   const { toast } = useUi()
   const [f, setF] = useState(() => ({ name: party?.name || '', phone: party?.phone || '', address: party?.address || '', openingBalance: String(party?.openingBalance || ''), notes: party?.notes || '' }))
   const [err, setErr] = useState('')
+  const [busy, setBusy] = useState(false)
   const label = type === 'supplier' ? 'Supplier' : 'Customer'
   const submit = async (e: FormEvent) => {
     e.preventDefault()
     const name = f.name.trim()
     if (!name) return setErr('Name is required')
     const data = { type, name, phone: f.phone.trim(), address: f.address.trim(), openingBalance: Number(f.openingBalance) || 0, notes: f.notes.trim() }
+    setBusy(true)
     try {
       const saved = await mutate(() => (party?.id ? api<Party>(`/parties/${party.id}`, { method: 'PUT', body: data }) : api<Party>('/parties', { body: data })))
       toast(party?.id ? `${label} updated` : `${label} added`)
@@ -29,6 +31,7 @@ export function PartyForm({ type, party, open, onClose, onSaved }: { type: Party
       onClose()
     } catch (e) {
       setErr((e as Error).message)
+      setBusy(false)
     }
   }
   return (
@@ -41,8 +44,8 @@ export function PartyForm({ type, party, open, onClose, onSaved }: { type: Party
           <button className="btn-secondary" onClick={onClose} type="button">
             Cancel
           </button>
-          <button className="btn-primary" form="party-form">
-            Save {label.toLowerCase()}
+          <button className="btn-primary" form="party-form" disabled={busy}>
+            {busy ? 'Saving…' : `Save ${label.toLowerCase()}`}
           </button>
         </>
       }

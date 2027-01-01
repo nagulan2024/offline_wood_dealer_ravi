@@ -148,7 +148,7 @@ export function StatCard({ label, value, sub, icon, tone = 'green' }: { label: s
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="text-xs font-semibold text-slate-500 uppercase tracking-wide">{label}</div>
-          <div className="mt-1.5 text-[17px] sm:text-2xl leading-tight font-bold text-slate-900 tabular-nums break-words">{value}</div>
+          <div className="mt-1.5 text-[17px] sm:text-xl 2xl:text-2xl leading-tight font-bold text-slate-900 tabular-nums break-words sm:whitespace-nowrap">{value}</div>
           {sub && <div className="mt-1 text-xs text-slate-500">{sub}</div>}
         </div>
         {icon && <div className={`hidden sm:grid shrink-0 size-10 rounded-xl place-items-center ${TONES[tone]}`}>{icon}</div>}
