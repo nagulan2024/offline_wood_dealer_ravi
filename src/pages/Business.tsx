@@ -2,7 +2,7 @@ import { useMemo, useState, type ReactNode } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { ArrowDownLeft, ArrowUpRight, CalendarDays, HandCoins, IndianRupee, Plus, Receipt, ShoppingCart, TrendingUp, Truck, Users, Wallet } from 'lucide-react'
 import { outstanding, sum, totalsFor, useAllData, type AllData } from '../lib/data'
-import { CATEGORY_LABELS, fmtDate, isoDate, money, rangeFor, shortMonth, today } from '../lib/format'
+import { CATEGORY_LABELS, fmtDate, inRange, isoDate, money, rangeFor, shortMonth, today } from '../lib/format'
 import { useAuth } from '../lib/auth'
 import { Badge, PageHeader, StatCard } from '../components/ui'
 import { BarChart, type Series } from '../components/BarChart'
@@ -67,7 +67,7 @@ function months<T extends Record<string, number>>(n: number, f: (r: { from: stri
   })
 }
 
-const tons = (n: number) => `${n.toLocaleString('en-IN', { maximumFractionDigits: 2 })} ton`
+const tons = (n: number) => `${n.toLocaleString('en-IN', { maximumFractionDigits: 3 })} ton`
 
 function TabHeader({ title, action }: { title: string; action?: ReactNode }) {
   return (
@@ -121,7 +121,7 @@ function TradeTab({ kind, data }: { kind: 'sales' | 'purchases'; data: AllData }
     return sale ? { total: x.sales, paid: x.salesReceived } : { total: x.purchases, paid: x.purchasesPaid }
   }), [data, sale])
   const list = data[kind]
-  const monthRows = list.filter((x) => x.date >= rangeFor('month').from)
+  const monthRows = list.filter((x) => inRange(x.date, rangeFor('month')))
   const due = sum(dues, (r) => r.balance)
   const word = sale ? 'Sale' : 'Purchase'
   const paidWord = sale ? 'Received' : 'Paid'
@@ -211,7 +211,7 @@ function IncomeTab({ data }: { data: AllData }) {
     [data],
   )
   const receivedToday = sum(receipts.filter((r) => r.date === today()), (r) => r.amount)
-  const receivedMonth = sum(receipts.filter((r) => r.date >= rangeFor('month').from), (r) => r.amount)
+  const receivedMonth = sum(receipts.filter((r) => inRange(r.date, rangeFor('month'))), (r) => r.amount)
 
   return (
     <>
@@ -263,9 +263,9 @@ function PaymentsTab({ data }: { data: AllData }) {
   }), [data])
   // Who was paid most this month.
   const top = useMemo(() => {
-    const from = rangeFor('month').from
+    const month = rangeFor('month')
     const map = new Map<string, number>()
-    for (const e of data.expenses) if (e.date >= from) map.set(e.paidTo, (map.get(e.paidTo) || 0) + e.amount)
+    for (const e of data.expenses) if (inRange(e.date, month)) map.set(e.paidTo, (map.get(e.paidTo) || 0) + e.amount)
     return [...map.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6)
   }, [data])
 

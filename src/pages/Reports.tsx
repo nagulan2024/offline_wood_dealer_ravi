@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { BarChart3 } from 'lucide-react'
 import { groupByPeriod, outstanding, sum, totalsFor, useAllData, matches, type PartyOutstanding, type PeriodRow } from '../lib/data'
-import { amount, fmtDate, fmtMonth, money, rangeFor, rangeLabel } from '../lib/format'
+import { amount, fmtDate, fmtMonth, money, rangeFor, rangeLabel, today } from '../lib/format'
 import { useAuth } from '../lib/auth'
 import { EmptyState, PageHeader, StatCard } from '../components/ui'
 import { DataTable, type Column } from '../components/DataTable'
@@ -155,7 +155,7 @@ function OutstandingReport({ type }: { type: 'customer' | 'supplier' }) {
             <ExportMenu
               spec={() => ({
                 title: isC ? 'Customer outstanding' : 'Supplier outstanding',
-                subtitle: `As on ${fmtDate(new Date().toISOString().slice(0, 10))}`,
+                subtitle: `As on ${fmtDate(today())}`,
                 filename: `${type}-outstanding`,
                 rows,
                 columns: [

@@ -1,5 +1,5 @@
-import type { CapitalEntry, PayMode, Party, PartyType, PersonalEntry, PersonalType } from './db'
-import { inRange, monthKey, round2, toTons } from './format'
+import type { CapitalEntry, PayMode, Party, PartyType, PersonalEntry, PersonalType, Unit } from './db'
+import { inRange, monthKey, round2, round3, toTons } from './format'
 import { useStore, type AllData } from './store'
 
 export type { AllData }
@@ -10,6 +10,9 @@ export function useAllData(): AllData | undefined {
 }
 
 export const sum = <T,>(rows: T[], f: (r: T) => number) => round2(rows.reduce((a, r) => a + (Number(f(r)) || 0), 0))
+
+/** Total weight in tons, to the kg (sum() rounds to 2 decimals, which is 10 kg). */
+export const sumTons = (rows: { quantity: number; unit: Unit }[]) => round3(rows.reduce((a, r) => a + toTons(r.quantity, r.unit), 0))
 
 export interface Totals {
   sales: number
@@ -38,10 +41,10 @@ export function totalsFor(d: AllData, r: { from: string; to: string }): Totals {
   return {
     sales,
     salesReceived: sum(s, (x) => x.paid),
-    salesQty: sum(s, (x) => toTons(x.quantity, x.unit)),
+    salesQty: sumTons(s),
     purchases,
     purchasesPaid: sum(p, (x) => x.paid),
-    purchasesQty: sum(p, (x) => toTons(x.quantity, x.unit)),
+    purchasesQty: sumTons(p),
     lorry,
     labour,
     other,
@@ -128,6 +131,7 @@ export function groupByPeriod(d: AllData, r: { from: string; to: string }, perio
       ...g,
       sales: round2(g.sales),
       received: round2(g.received),
+      salesQty: round3(g.salesQty),
       purchases: round2(g.purchases),
       purchasesPaid: round2(g.purchasesPaid),
       lorry: round2(g.lorry),
@@ -147,7 +151,7 @@ export const matches = (q: string, ...fields: (string | number | undefined)[]) =
 /** Wood in stock, in tons: everything bought minus everything sold, up to a date if given. */
 export function stockTons(d: AllData, upTo?: string) {
   const ok = (x: { date: string }) => !upTo || x.date <= upTo
-  return round2(sum(d.purchases.filter(ok), (x) => toTons(x.quantity, x.unit)) - sum(d.sales.filter(ok), (x) => toTons(x.quantity, x.unit)))
+  return round3(sumTons(d.purchases.filter(ok)) - sumTons(d.sales.filter(ok)))
 }
 
 export type CashKind = 'receipt' | 'supplier' | 'lorry' | 'labour' | 'other'

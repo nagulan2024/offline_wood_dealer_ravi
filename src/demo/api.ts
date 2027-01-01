@@ -3,6 +3,7 @@
 import sample from './sample.json'
 import type { AllData } from '../lib/store'
 import type { BillCharge, DefaultCharges, Trade } from '../lib/db'
+import { round2 as r2 } from '../lib/format'
 
 class DemoError extends Error {
   status: number
@@ -24,7 +25,6 @@ let defaultCharges: DefaultCharges = {
   sales: [{ label: 'Driver charges', amount: 0, sign: 1 }],
   purchases: [{ label: 'Driver charges', amount: 0, sign: -1 }],
 }
-const r2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100
 let nextId = 100000
 const counters = { sales: db.sales.length + 1, purchases: db.purchases.length + 1 }
 const byDate = <T extends { date: string; createdAt: number }>(a: T, b: T) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt
@@ -63,7 +63,9 @@ function trade(kind: 'sales' | 'purchases', b: Record<string, unknown>, cur?: Tr
     // Keep the history, as the server does.
     payments = cur.payments.map((p) => ({ ...p })) as typeof payments
     const diff = r2(paid - payments.reduce((a, p) => a + p.amount, 0))
-    if (diff) payments.push({ date: paymentDate || new Date().toLocaleDateString('en-CA'), amount: diff, mode, bankAccountId })
+    // Lowering the only payment corrects it, as the server does.
+    if (diff < 0 && payments.length === 1) payments = paid > 0 ? [{ ...payments[0], amount: paid }] : []
+    else if (diff) payments.push({ date: paymentDate || new Date().toLocaleDateString('en-CA'), amount: diff, mode, bankAccountId })
     if (payments.length === 1) payments[0] = { ...payments[0], date: paymentDate || payments[0].date, mode, bankAccountId }
   }
   return {

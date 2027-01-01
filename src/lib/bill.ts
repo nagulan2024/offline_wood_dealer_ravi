@@ -1,7 +1,7 @@
 import type { Trade } from './db'
 import { getBankAccounts, getBusiness } from './store'
 import { accountDetails, payLabel } from './banks'
-import { amount, fmtDate, kg, qty } from './format'
+import { amount, fmtDate, kg, qty, round2 } from './format'
 
 /** Single bill / voucher as a PDF, for a sale (invoice) or purchase (voucher). */
 export async function billPDF(t: Trade, kind: 'sales' | 'purchases', mode: 'download' | 'print' = 'download') {
@@ -37,7 +37,7 @@ export async function billPDF(t: Trade, kind: 'sales' | 'purchases', mode: 'down
     head: [['Item', 'Quantity', 'Rate (Rs)', 'Amount (Rs)']],
     // The wood line, then each charge: added (+) or deducted (Less:).
     body: [
-      [t.item || 'Wood', qty(t.quantity, t.unit), `${amount(t.rate)} / ${t.unit}`, amount(Math.round(t.quantity * t.rate * 100) / 100)],
+      [t.item || 'Wood', qty(t.quantity, t.unit), `${amount(t.rate)} / ${t.unit}`, amount(round2(t.quantity * t.rate))],
       ...(t.charges || []).map((c) => [c.sign === 1 ? `Add: ${c.label}` : `Less: ${c.label}`, '', '', c.sign === 1 ? amount(c.amount) : `- ${amount(c.amount)}`]),
     ],
     styles: { fontSize: 9, cellPadding: 6 },

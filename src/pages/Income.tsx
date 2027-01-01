@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { CalendarDays, CalendarRange, TrendingUp, Wallet } from 'lucide-react'
 import { groupByPeriod, sum, totalsFor, useAllData, type PeriodRow } from '../lib/data'
-import { fmtDate, fmtMonth, isoDate, money, rangeFor, rangeLabel, shortMonth, today } from '../lib/format'
+import { fmtDate, fmtMonth, isoDate, money, rangeFor, rangeLabel, round3, shortMonth, today } from '../lib/format'
 import { EmptyState, PageHeader, Segmented, StatCard } from '../components/ui'
 import { DataTable, type Column } from '../components/DataTable'
 import { DateRangePicker, Toolbar } from '../components/Filters'
@@ -20,7 +20,7 @@ export function IncomePage() {
   const rows = useMemo(() => (data ? groupByPeriod(data, range, period).filter((r) => r.salesCount > 0) : []), [data, range, period])
   const todayT = data ? totalsFor(data, rangeFor('today')) : null
   const monthT = data ? totalsFor(data, rangeFor('month')) : null
-  const tot = { sales: sum(rows, (r) => r.sales), received: sum(rows, (r) => r.received), qty: sum(rows, (r) => r.salesQty), count: sum(rows, (r) => r.salesCount) }
+  const tot = { sales: sum(rows, (r) => r.sales), received: sum(rows, (r) => r.received), qty: round3(rows.reduce((a, r) => a + r.salesQty, 0)), count: sum(rows, (r) => r.salesCount) }
 
   const chart = useMemo(() => {
     if (!data) return []
