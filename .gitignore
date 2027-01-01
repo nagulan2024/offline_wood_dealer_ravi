@@ -27,3 +27,4 @@ dist-ssr
 
 # SQLite database (business data, never commit)
 data/
+windows/out/
